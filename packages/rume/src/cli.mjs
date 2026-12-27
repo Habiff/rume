@@ -763,7 +763,7 @@ async function cmdSend(argv, { home, env = process.env } = {}) {
   const client = ownerClient(config, env)
   const text = options.to ? withMention(rawText, options.to) : rawText
   const channel = options.channel ? validateChannelName(options.channel) : 'general'
-  const payload = { text, channel }
+  const payload = { text, channel, ...(options.to ? { to: options.to } : {}) }
   if (options['reply-to']) payload.replyTo = options['reply-to']
   const response = await client.sendMessage(payload, 'owner')
   if (options.json) {

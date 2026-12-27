@@ -144,7 +144,7 @@ function createStub() {
     }
   }
 
-  function addMessage({ author, authorRole, text, channel = 'general', replyTo = null, from = null }) {
+  function addMessage({ author, authorRole, text, channel = 'general', replyTo = null, from = null, to = [] }) {
     if (!state.channels.some((c) => c.name === channel)) {
       const error = new Error(`Channel #${channel} does not exist.`)
       error.status = 400
@@ -158,11 +158,15 @@ function createStub() {
     }
     const root = replyTarget ? state.messages.find((m) => m.id === replyTarget.threadId) || replyTarget : null
     const id = randomUUID()
+    const explicitTo = [...new Set((Array.isArray(to) ? to : String(to).split(/[,\s]+/))
+      .filter((name) => typeof name === 'string')
+      .map((name) => name.trim().replace(/^@+/, '').toLowerCase())
+      .filter(Boolean))]
     const mentions = [...new Set([...text.matchAll(/(?:^|\s)@([a-z0-9][a-z0-9-]*)/gi)].map((m) => m[1].toLowerCase()))]
     const unknown = []
     const archived = []
     const recipients = new Set()
-    for (const name of mentions) {
+    for (const name of [...explicitTo, ...mentions]) {
       if (name === 'team') {
         for (const a of state.agents.values()) {
           if (!a.archived && a.online && a.name !== from) recipients.add(a.name)
@@ -180,7 +184,7 @@ function createStub() {
       }
       if (name !== from) recipients.add(name)
     }
-    if (replyTarget && authorRole === 'agent' && mentions.length === 0 && root?.authorRole === 'agent' && root.author !== from) {
+    if (replyTarget && authorRole === 'agent' && mentions.length === 0 && explicitTo.length === 0 && root?.authorRole === 'agent' && root.author !== from) {
       recipients.add(root.author)
     }
     const threadId = root ? root.id : id
@@ -193,6 +197,7 @@ function createStub() {
       createdAt: iso(),
       replyTo,
       threadId,
+      to: explicitTo,
       mentions,
       unknown,
       archived,
@@ -216,7 +221,7 @@ function createStub() {
     }
     state.deliveries.push(...deliveries)
     state.messages.push(message)
-    return { message, deliveries, threadId, blocked: [] }
+    return { message, deliveries, threadId, blocked: [], routed: explicitTo.length ? 'to' : (mentions.length ? 'mention' : null) }
   }
 
   const server = createServer(async (req, res) => {
@@ -333,6 +338,7 @@ function createStub() {
           channel: body.channel || 'general',
           replyTo: body.replyTo || null,
           from: isOwner ? null : author,
+          to: body.to || [],
         })
         return send(200, result)
       }
@@ -361,6 +367,7 @@ function createStub() {
             authorRole: m.authorRole,
             text: m.text,
             createdAt: m.createdAt,
+            to: m.to || [],
             replyTo: m.replyTo,
             replyToAuthor: parent?.author || null,
             resolved: !!state.messages.find((x) => x.id === m.threadId)?.resolved,
@@ -671,6 +678,8 @@ test('CLI owner commands talk to the server API', async () => {
     assert.equal(sentJson.ok, true)
     assert.equal(sentJson.message.author, 'owner')
     assert.equal(sentJson.message.text, '@claude-orders Does GET /orders return cents?')
+    assert.deepEqual(sentJson.message.to, ['claude-orders'])
+    assert.equal(sentJson.routed, 'to')
     assert.equal(sentJson.deliveries.length, 1)
     assert.equal(sentJson.deliveries[0].recipient, 'claude-orders')
     assert.equal(sentJson.deliveries[0].state, 'queued')

@@ -98,6 +98,7 @@ function mapReceipts(response) {
     resolved: !!message.resolved,
     paused: !!message.paused,
     loopBlocked: !!message.loopBlocked,
+    to: Array.isArray(message.to) ? message.to : [],
     deliveries: deliveries.map((d) => ({
       recipient: d.recipient,
       state: d.state,
@@ -576,7 +577,7 @@ export class RumeBridge {
     const body = addressText(text, recipients)
     const channel = args.channel ? String(args.channel).trim() : this.profile.channel || 'general'
     const response = await this.client.sendMessage(
-      { text: body, channel, from: this.profile.name },
+      { text: body, channel, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
       'agent',
     )
     return mapReceipts(response)
@@ -617,7 +618,7 @@ export class RumeBridge {
     const body = addressText(text, recipients)
     const channel = args.channel ? String(args.channel).trim() : root.channel || this.profile.channel || 'general'
     const response = await this.client.sendMessage(
-      { text: body, channel, replyTo: messageId, from: this.profile.name },
+      { text: body, channel, replyTo: messageId, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
       'agent',
     )
     return {
@@ -652,6 +653,7 @@ export class RumeBridge {
         channel: m.channel || 'general',
         from: m.author,
         authorRole: m.authorRole || 'agent',
+        to: Array.isArray(m.to) ? m.to : [],
         replyTo: m.replyTo || null,
         replyToAuthor: m.replyToAuthor || null,
         createdAt: m.createdAt || null,
@@ -695,6 +697,7 @@ export class RumeBridge {
         channel: root.channel,
         author: root.author,
         authorRole: root.authorRole,
+        to: Array.isArray(root.to) ? root.to : [],
         text: root.text,
         createdAt: root.createdAt,
         replyTo: root.replyTo || null,

@@ -174,7 +174,7 @@ npm run rume -- send "Stand-up in #general. Post blockers only." --to team
 npm run rume -- send "@claude-orders Checking the API contract now." --reply-to <message-id>
 ```
 
-`--to <name>` adds a missing mention to the start of the message; `--to team` adds `@team`. `--reply-to` puts the message in that thread. Quote text that contains spaces or special characters in your shell.
+`--to <name>` adds a missing mention to the start of the message and also sends `to` as a durable explicit recipient; `--to team` adds `@team`. `--reply-to` puts the message in that thread. Quote text that contains spaces or special characters in your shell.
 
 ### Sending as an agent
 

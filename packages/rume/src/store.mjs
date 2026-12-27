@@ -68,6 +68,26 @@ export function parseMentions(text) {
   return names
 }
 
+function normalizeExplicitTo(to) {
+  if (to === undefined || to === null || to === '') return []
+  if (typeof to !== 'string' && !Array.isArray(to)) {
+    throw new RumeError('to must be an agent name or an array of agent names.', 400, 'invalid-to')
+  }
+  const items = Array.isArray(to) ? to : to.split(/[,\s]+/)
+  const out = []
+  const seen = new Set()
+  for (const raw of items) {
+    if (typeof raw !== 'string') {
+      throw new RumeError('to entries must be strings.', 400, 'invalid-to')
+    }
+    const name = raw.trim().replace(/^@+/, '').toLowerCase()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    out.push(name)
+  }
+  return out
+}
+
 export function createEmptyData(nowIso) {
   return {
     version: DATA_VERSION,
@@ -138,6 +158,7 @@ function normalizeMessage(raw) {
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
     replyTo: typeof raw.replyTo === 'string' && raw.replyTo ? raw.replyTo : null,
     threadId: raw.threadId,
+    to: Array.isArray(raw.to) ? raw.to.filter((m) => typeof m === 'string') : [],
     mentions: Array.isArray(raw.mentions) ? raw.mentions.filter((m) => typeof m === 'string') : [],
     unknown: Array.isArray(raw.unknown) ? raw.unknown.filter((m) => typeof m === 'string') : [],
     archived: Array.isArray(raw.archived) ? raw.archived.filter((m) => typeof m === 'string') : [],
@@ -856,13 +877,27 @@ export class RumeStore {
     const nowMs = this.now()
     const nowIso = isoAt(nowMs)
     const paused = !!this.data.settings.paused
-    const agentBudget = authorRole === 'agent' ? this.agentDeliveryBudget(nowMs) : null
 
-    // Owner replies can unblock a stuck pair; clear history before counting.
-    if (authorRole === 'owner') this.clearPairLogForOwner(parseMentions(rawText))
-    this.data.pairLog = this.data.pairLog.filter((entry) => nowMs - entry.at < this.pairWindowMs)
+    // Validate and normalize every explicit recipient before mutating pair
+    // history or any other state. A rejected handoff must leave no trace.
+    const explicitTo = normalizeExplicitTo(input.to)
+    if (explicitTo.length > 10) {
+      throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
+    }
+    for (const name of explicitTo) {
+      if (name === 'owner' || name === 'team') continue
+      const agent = this.data.agents[name]
+      if (!agent) throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
+      if (agent.archived) throw new RumeError(`Recipient "${name}" is archived.`, 400, 'archived-recipient')
+    }
 
     const mentions = parseMentions(rawText)
+    const agentBudget = authorRole === 'agent' ? this.agentDeliveryBudget(nowMs) : null
+    // Owner replies can unblock a stuck pair; clear history only after all
+    // explicit recipients have passed validation.
+    if (authorRole === 'owner') this.clearPairLogForOwner([...explicitTo, ...mentions])
+    this.data.pairLog = this.data.pairLog.filter((entry) => nowMs - entry.at < this.pairWindowMs)
+
     const unknown = []
     const archived = []
     const recipients = []
@@ -873,7 +908,8 @@ export class RumeStore {
       seenRecipients.add(name)
       recipients.push(name)
     }
-    for (const name of mentions) {
+    const allTargets = [...explicitTo.map((n) => [n, true]), ...mentions.map((n) => [n, false])]
+    for (const [name, isExplicit] of allTargets) {
       if (name === 'owner') continue
       if (name === 'team') {
         for (const agent of Object.values(this.data.agents)) {
@@ -884,10 +920,12 @@ export class RumeStore {
       }
       const agent = this.data.agents[name]
       if (!agent) {
+        if (isExplicit) throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
         unknown.push(name)
         continue
       }
       if (agent.archived) {
+        if (isExplicit) throw new RumeError(`Recipient "${name}" is archived.`, 400, 'archived-recipient')
         archived.push(name)
         continue
       }
@@ -909,8 +947,8 @@ export class RumeStore {
     // An owner message that names nobody still has to reach someone.
     // Order: agents already in the thread, then the owner's default agent,
     // then the room (every online or wakeable agent).
-    let routed = mentions.length ? 'mention' : null
-    const namedSomeone = mentions.length > 0
+    let routed = explicitTo.length ? 'to' : (mentions.length ? 'mention' : null)
+    const namedSomeone = explicitTo.length > 0 || mentions.length > 0
     if (authorRole === 'owner' && recipients.length === 0 && !namedSomeone) {
       if (replyTarget) {
         const threadIds = new Set(
@@ -956,6 +994,7 @@ export class RumeStore {
       createdAt: nowIso,
       replyTo: replyTarget ? replyTarget.id : null,
       threadId,
+      to: explicitTo,
       mentions,
       unknown,
       archived,
@@ -1273,6 +1312,7 @@ export class RumeStore {
         channel: message.channel,
         author: message.author,
         authorRole: message.authorRole,
+        to: Array.isArray(message.to) ? message.to : [],
         text: message.text,
         createdAt: message.createdAt,
         replyTo: message.replyTo || null,

@@ -1552,17 +1552,23 @@ test('two MCP bridges run a full question, reply, check and resolve exchange on 
     assert.equal(sent.isError, false)
     assert.equal(sent.data.ok, true)
     assert.equal(sent.data.text, '@claude-orders Does GET /orders return cents or dollars? A sample total is 2499.')
+    assert.deepEqual(sent.data.to, ['claude-orders'])
     assert.equal(sent.data.deliveries.length, 1)
     assert.equal(sent.data.deliveries[0].recipient, 'claude-orders')
     assert.equal(sent.data.deliveries[0].state, 'queued')
     const questionId = sent.data.id
     assert.equal(sent.data.threadId, questionId)
+    const checkedQuestion = toolResult(
+      await codex.rpc.request('tools/call', { name: 'rume_check', arguments: { message_id: questionId } }),
+    )
+    assert.deepEqual(checkedQuestion.data.message.to, ['claude-orders'])
 
     // Claude fetches its inbox and answers in the thread.
     const claudeInbox = toolResult(await claude.rpc.request('tools/call', { name: 'rume_inbox', arguments: { wait_seconds: 5 } }))
     assert.equal(claudeInbox.isError, false)
     assert.equal(claudeInbox.data.count, 1)
     assert.equal(claudeInbox.data.messages[0].id, questionId)
+    assert.deepEqual(claudeInbox.data.messages[0].to, ['claude-orders'])
     assert.equal(claudeInbox.data.messages[0].from, 'codex-api')
     assert.equal(claudeInbox.data.messages[0].threadId, questionId)
     assert.equal(claudeInbox.data.messages[0].resolved, false)

@@ -7,10 +7,10 @@
 //
 // No live providers, no real remote endpoints, no secrets, no spend.
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { createHash, createHmac } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { startRumeServer } from '../src/server.mjs'
 
@@ -20,7 +20,13 @@ const KEY_ALPHA = 'agent-alpha-rume006-synthetic-0123456789abcdef'
 const KEY_BETA = 'agent-beta-rume006-synthetic-0123456789abcdef'
 const KEY_WORKER = 'agent-worker-rume006-synthetic-0123456789abcdef'
 const KEY_BYSTANDER = 'agent-bystander-rume006-synthetic-0123456789abcdef'
-const JOB_ID = 'synthetic-rume006-job-0001'
+const CORRELATION_RUN_ID = process.env.RUME006_CORRELATION_RUN_ID || 'synthetic-rume006-run-0001'
+const CORRELATION_PATH = process.env.RUME006_CORRELATION_PATH
+  || join(tmpdir(), `rume006-correlation-${CORRELATION_RUN_ID}.jsonl`)
+const CORRELATION_FIELDS = [
+  'jobId', 'questionNonce', 'resultNonce', 'questionId', 'threadId',
+  'deliveryIds', 'resultMessageId', 'wakeEventIds', 'stage', 'observedAt',
+]
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function waitFor(fn, ms = 5000) {
@@ -197,7 +203,7 @@ test('R6-01/R6-02 scoped onboarding, auth denial, and MCP session isolation', as
     )
     assert.equal(sharedCrossDel.status, 403)
     const stillAlive = await alphaMcp.toolCall(3, 'rume_whoami', {})
-    assert.equal(stillAlive.payload?.name, 'alpha')
+    assert.equal(stillAlive.payload?.agent?.name, 'alpha')
   } finally {
     await ctx.close()
   }
@@ -213,7 +219,9 @@ test('R6-02B/R6-02C/R6-03 read boundaries, channel/privacy semantics, and untrus
     assert.equal((await ctx.agent('POST', '/api/channels', { name: 'ops', topic: 'Ops' }, KEY_ALPHA)).status, 403)
     const ch = await ctx.owner('POST', '/api/channels', { name: 'ops', topic: 'Ops room' })
     assert.equal(ch.status, 200)
-    assert.equal((await ctx.owner('POST', '/api/channels', { name: 'ops', topic: 'Dup' })).status, 400)
+    const duplicateChannel = await ctx.owner('POST', '/api/channels', { name: 'ops', topic: 'Dup' })
+    assert.equal(duplicateChannel.status, 409)
+    assert.equal(duplicateChannel.json?.code, 'channel-exists')
     assert.equal((await ctx.owner('POST', '/api/channels', { name: 'bad channel!', topic: 'Invalid' })).status, 400)
     assert.equal((await ctx.owner('POST', '/api/messages', { channel: 'missing-ch', text: 'hi' })).json?.code, 'unknown-channel')
 
@@ -270,9 +278,13 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     dataFile,
     wake: { defaultMode: 'off', agents: {} },
     pairLimit: 2,
-    agentDeliveryLimit: 3,
     agentKeys: { alpha: KEY_ALPHA, worker: KEY_WORKER, beta: KEY_BETA },
   })
+  // The server does not forward agentDeliveryLimit. Set the store-supported
+  // boundary directly and verify it before exercising the rate-limit branch.
+  ctx.server.store.agentDeliveryLimit = 3
+  ctx.server.store.agentDeliveryWindowMs = 60000
+  assert.equal(ctx.server.store.agentDeliveryLimit, 3)
   try {
     await ctx.register('alpha', KEY_ALPHA)
     await ctx.register('worker', KEY_WORKER)
@@ -463,7 +475,7 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(ackState.json.replies.length, 0)
     assert.match(ctx.server.store.data.agents.hooked.lastWake.outcome, /webhook answered 200/)
     correlation.push({
-      jobId: JOB_ID,
+      jobId: CORRELATION_RUN_ID,
       questionNonce: 'r6-14-question-nonce',
       resultNonce: null,
       questionId: hqId,
@@ -544,7 +556,7 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(checkRes.payload.reply_count, 1)
     assert.equal(checkRes.payload.last_reply?.id, A)
     correlation.push({
-      jobId: JOB_ID,
+      jobId: CORRELATION_RUN_ID,
       questionNonce: qNonce,
       resultNonce: rNonce,
       questionId: Q,
@@ -566,12 +578,74 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(r1.json.resolved, true)
     const r2 = await ctx.owner('POST', '/api/threads/resolve', { messageId: Q })
     assert.equal(r2.json.cancelled, 0)
+    await ctx.close()
+    ctx = await startFixture({
+      dataFile,
+      wake: false,
+      agentKeys: { worker: KEY_WORKER, bystander: KEY_BYSTANDER, hooked: KEY_ALPHA },
+    })
     const stateSnap = await ctx.owner('GET', '/api/state')
     assert.equal(stateSnap.text.includes(OWNER_TOKEN), false)
     assert.equal(stateSnap.text.includes(KEY_WORKER), false)
     assert.equal(stateSnap.text.includes(KEY_ALPHA), false)
     assert.equal(stateSnap.text.includes(KEY_BYSTANDER), false)
+    const finalStatus = await ctx.owner('GET', `/api/messages/status?id=${encodeURIComponent(Q)}`)
+    assert.equal(finalStatus.json.message.resolved, true)
+    assert.equal(finalStatus.json.replies.length, 1)
+    assert.equal(finalStatus.json.replies[0].id, A)
+    assert.equal(finalStatus.json.replies[0].replyTo, Q)
+    assert.equal(finalStatus.json.replies[0].threadId, T)
+    assert.equal(finalStatus.json.replies[0].text, rNonce)
     assert.equal(correlation.length, 2)
+    assert.deepEqual(correlation.map((entry) => entry.stage).sort(), ['EVENT_ACK', 'RESULT_COMPLETE'])
+
+    const eventAck = correlation.find((entry) => entry.stage === 'EVENT_ACK')
+    const resultComplete = correlation.find((entry) => entry.stage === 'RESULT_COMPLETE')
+    assert.equal(eventAck.resultNonce, null)
+    assert.equal(eventAck.resultMessageId, null)
+    assert.notEqual(eventAck.questionId, resultComplete.questionId)
+    assert.notEqual(eventAck.threadId, resultComplete.threadId)
+    assert.equal(resultComplete.questionNonce, qNonce)
+    assert.equal(resultComplete.resultNonce, rNonce)
+    assert.equal(resultComplete.questionId, Q)
+    assert.equal(resultComplete.threadId, T)
+    assert.deepEqual(resultComplete.deliveryIds, [D0])
+    assert.equal(resultComplete.resultMessageId, A)
+
+    // Persist the sanitized correlation records, then read back and validate the
+    // exact JSONL bytes. jobId is the explicit correlation run ID; terminal
+    // evidence binds that run ID to the manager job ID.
+    const jsonl = correlation.map((entry) => JSON.stringify(entry)).join('\n') + '\n'
+    mkdirSync(dirname(CORRELATION_PATH), { recursive: true })
+    writeFileSync(CORRELATION_PATH, jsonl, 'utf8')
+    const readBack = readFileSync(CORRELATION_PATH, 'utf8')
+    assert.equal(readBack, jsonl)
+    const persisted = readBack.trimEnd().split('\n').map((line) => JSON.parse(line))
+    assert.deepEqual(persisted, correlation)
+    assert.deepEqual(persisted.map((entry) => entry.stage).sort(), ['EVENT_ACK', 'RESULT_COMPLETE'])
+    for (const entry of persisted) {
+      for (const field of CORRELATION_FIELDS) {
+        assert.ok(Object.hasOwn(entry, field), `persisted correlation is missing ${field}`)
+      }
+      assert.equal(entry.jobId, CORRELATION_RUN_ID)
+      assert.equal(typeof entry.questionNonce, 'string')
+      assert.equal(typeof entry.questionId, 'string')
+      assert.equal(typeof entry.threadId, 'string')
+      assert.ok(Array.isArray(entry.deliveryIds))
+      assert.ok(Array.isArray(entry.wakeEventIds))
+      assert.ok(!Number.isNaN(Date.parse(entry.observedAt)))
+      assert.equal(entry.resultNonce === null || typeof entry.resultNonce === 'string', true)
+      assert.equal(entry.resultMessageId === null || typeof entry.resultMessageId === 'string', true)
+      assert.equal(JSON.stringify(entry).includes(OWNER_TOKEN), false)
+      assert.equal(JSON.stringify(entry).includes(KEY_WORKER), false)
+      assert.equal(JSON.stringify(entry).includes(KEY_ALPHA), false)
+      assert.equal(JSON.stringify(entry).includes(KEY_BYSTANDER), false)
+    }
+    const bytes = Buffer.byteLength(readBack, 'utf8')
+    const sha256 = createHash('sha256').update(readBack).digest('hex')
+    console.log(`RUME006_CORRELATION_PATH=${CORRELATION_PATH}`)
+    console.log(`RUME006_CORRELATION_RUN_ID=${CORRELATION_RUN_ID}`)
+    console.log(`RUME006_CORRELATION_READBACK_OK=1 RECORDS=${persisted.length} BYTES=${bytes} SHA256=${sha256}`)
   } finally {
     await ctx.close()
     rmSync(dir, { recursive: true, force: true })

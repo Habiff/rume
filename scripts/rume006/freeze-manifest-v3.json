@@ -1,121 +1,315 @@
 {
-  "schema": "rume006-correlation-freeze-manifest/v3",
+  "schema": "rume006-successor-freeze/v1",
   "status": "HELD_PRE_ADMISSION_PROBE_REVIEW_REQUIRED",
-  "createdAt": "2026-12-27T07:26:00Z",
+  "createdAt": "2026-12-27T00:00:00-06:00",
   "repository": "gitea-ohio:Habiff/rume.git",
-  "branch": "feat/rume006-consolidated-20261227",
-  "base": {
-    "commit": "1d9697583273cdb8d34f3f854482ec12a32fcd08",
-    "tree": "2181ce3c207d9bb8d9eea62ac71223db7d0f3980",
-    "note": "v2 failed before tests because its run-gate required parent history in a managed shallow clone. This v3 removes that dependency, forwards the rate-limit settings, corrects the control assertions, and adds durable correlation evidence controls."
-  },
-  "rollback": {
-    "commit": "1d9697583273cdb8d34f3f854482ec12a32fcd08",
-    "tree": "2181ce3c207d9bb8d9eea62ac71223db7d0f3980"
-  },
-  "rume005Base": {
-    "commit": "4b186ef4a15b279a742f13fb246256e1456d9f25",
-    "tree": "2f602376cef6743d4cce441114b9d6d59051f07f"
-  },
+  "branch": "feat/rume006-final-consolidated-20261227",
+  "selfHash": "excluded-use-RUME006_MANIFEST_SHA",
   "candidate": {
     "commit": null,
     "tree": null,
-    "note": "No admission has occurred. Exact final candidate commit/tree is recorded in the external successor receipt because a commit cannot contain its own SHA."
+    "predecessor": {
+      "commit": "df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e",
+      "tree": "d0c00802209407854c78bc6bfbc677b933762ba8",
+      "manifestSha256": "8d6e013c3e3d15f3ea4f572a37c7972dce7cad9e4386822793b8abd28696e841"
+    },
+    "note": "The final commit/tree is recorded in the external exact-successor receipt because a commit cannot contain its own SHA. The predecessor is exact and was private-Gitea published before this correction."
   },
-  "admission": {
-    "held": true,
-    "submittedByThisThread": false,
-    "reason": "Probe must accept the exact corrected freeze and Mofongo must recheck 0/0/0 before admission.",
-    "doNotReplay": "Existing v2 job 9770a318-75d1-49fa-8f4f-d826ff6304a0 is terminal Failed and must not be replayed by this task."
+  "parent": {
+    "commit": "cdb5b8748297bc6a11ecda8dfe445c12cca62bee",
+    "tree": "7d48fe691bdf00592c056c6333494530fd99c987",
+    "receipt": "E:/agent-sync/reports/rume-rume004-20261227/FINAL-REPORT.md",
+    "preservedBlobs": {
+      "packages/rume/test/delivery.test.mjs": "00cac247115620ca2d828680156a32bbe96ed0c409c4351cced5cb58940b6da2",
+      "packages/rume/test/bridge.test.mjs": "c12d0db5506db093551ad1b0b0ed60a2e63a8a41a1b960ff2d9795ecd90eacae",
+      "packages/rume/test/server.test.mjs": "7f4b44d5bcc7428b6e05881545b82b60943f044d297b90a043fddb748971dc32",
+      "packages/rume/src/cli.mjs": "f2d00922839cfccf8276bf7eacf2bba08da18c921b04989ee38f0f356b5fac0c",
+      "docs/architecture.md": "33964d5722eecd3b950777f23ba5870d886ec842fdfad70a70e11e52860988a5",
+      "docs/usage.md": "9fd8b04ed7169ad9849615c52cbe064978bdf5bae7f229606cbad79ef9f61e9b"
+    },
+    "mergeDeltas": {
+      "packages/rume/src/server.mjs": {
+        "fromSha256": "644ba62a444aa4abe31a91ae6395753c323197ddbbc8939749f078c29594461e",
+        "toSha256": "185d2f707f06c5aeac1b25a62571ee7e31300c8832db87720c6630be76c0ab5d",
+        "reason": "RUME-006 requires effective agentDeliveryLimit and agentDeliveryWindowMs forwarding."
+      },
+      "packages/rume/src/mcp.mjs": {
+        "fromSha256": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d",
+        "toSha256": "9b13659e2b6faba276c940e145d4c71e9f52855654d31cdee81101a0e9bf234e",
+        "reason": "Zero-delivery blocked sends report no delivery; queued wording is reserved for actual deliveries."
+      },
+      "packages/rume/src/store.mjs": {
+        "fromSha256": "05184574337c7cfac537bdad4471b7f2043c154e9656baffef0039bf9bccdff3",
+        "toSha256": "2c435ba1d7843b819cf5cb74888c429f11c924f846e10b8dbf8c4d900067b539",
+        "reason": "Only actual queued deliveries produce NOT_WAKEABLE/live-inbox; pair/rate-limit blocked recipients produce no warning or delivery."
+      }
+    }
+  },
+  "sourceBase": {
+    "commit": "cdb5b8748297bc6a11ecda8dfe445c12cca62bee",
+    "tree": "7d48fe691bdf00592c056c6333494530fd99c987",
+    "receipt": "E:/agent-sync/reports/rume-rume004-20261227/FINAL-REPORT.md",
+    "preservedBlobs": {
+      "packages/rume/test/delivery.test.mjs": "00cac247115620ca2d828680156a32bbe96ed0c409c4351cced5cb58940b6da2",
+      "packages/rume/test/bridge.test.mjs": "c12d0db5506db093551ad1b0b0ed60a2e63a8a41a1b960ff2d9795ecd90eacae",
+      "packages/rume/test/server.test.mjs": "7f4b44d5bcc7428b6e05881545b82b60943f044d297b90a043fddb748971dc32",
+      "packages/rume/src/cli.mjs": "f2d00922839cfccf8276bf7eacf2bba08da18c921b04989ee38f0f356b5fac0c",
+      "docs/architecture.md": "33964d5722eecd3b950777f23ba5870d886ec842fdfad70a70e11e52860988a5",
+      "docs/usage.md": "9fd8b04ed7169ad9849615c52cbe064978bdf5bae7f229606cbad79ef9f61e9b"
+    },
+    "mergeDeltas": {
+      "packages/rume/src/server.mjs": {
+        "fromSha256": "644ba62a444aa4abe31a91ae6395753c323197ddbbc8939749f078c29594461e",
+        "toSha256": "185d2f707f06c5aeac1b25a62571ee7e31300c8832db87720c6630be76c0ab5d",
+        "reason": "RUME-006 requires effective agentDeliveryLimit and agentDeliveryWindowMs forwarding."
+      },
+      "packages/rume/src/mcp.mjs": {
+        "fromSha256": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d",
+        "toSha256": "9b13659e2b6faba276c940e145d4c71e9f52855654d31cdee81101a0e9bf234e",
+        "reason": "Zero-delivery blocked sends report no delivery; queued wording is reserved for actual deliveries."
+      },
+      "packages/rume/src/store.mjs": {
+        "fromSha256": "05184574337c7cfac537bdad4471b7f2043c154e9656baffef0039bf9bccdff3",
+        "toSha256": "2c435ba1d7843b819cf5cb74888c429f11c924f846e10b8dbf8c4d900067b539",
+        "reason": "Only actual queued deliveries produce NOT_WAKEABLE/live-inbox; pair/rate-limit blocked recipients produce no warning or delivery."
+      }
+    }
+  },
+  "consolidatedMerge": {
+    "commit": "17646e67a5047b0008acbd1e58576faba61aba5c",
+    "tree": "af34b1b9db8377fee3828a4dbe9c3b4b65ba6af6",
+    "firstParent": "cdb5b8748297bc6a11ecda8dfe445c12cca62bee",
+    "secondParent": "2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265"
+  },
+  "mergeSecondParent": {
+    "commit": "2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265",
+    "tree": "8e03c5fd8ac9c4e322ed2f6b80107502a58702db"
+  },
+  "helperLineage": {
+    "commit": "2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265",
+    "tree": "8e03c5fd8ac9c4e322ed2f6b80107502a58702db",
+    "parent": "4f0bbc520cf4b103bda6cc4680e5e5a32e729718",
+    "helperAncestor": "87b7aae4065d47b6f0124959eb9eab789f2c8a6f"
+  },
+  "base": {
+    "commit": "4b186ef4a15b279a742f13fb246256e1456d9f25",
+    "tree": "2f602376cef6743d4cce441114b9d6d59051f07f",
+    "rollback": "3a1f537fb1a00fc554cd3c1d97d5c59658feb929",
+    "rollbackTree": "276040ee9075f271e7c8f38a0084bdd80cfd215e"
+  },
+  "packaging": {
+    "requireClean": true,
+    "packageLockSha256": "249d0505eceaf2af06f3a9110ed1904f2b0c1857f0d864f776db932b802ad6e0",
+    "rume004PatchSha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
+  },
+  "controls": {
+    "whoami": "payload.agent.name",
+    "duplicateChannelStatus": 409,
+    "agentDeliveryLimitForwarded": true,
+    "agentDeliveryWindowForwarded": true,
+    "emptyInboxAbort": "key-bound bystander with empty inbox; AbortError and numeric code 20 asserted; worker delivery stays queued",
+    "blockedSendSemantics": "pair/rate-limit blocked with zero deliveries: blocked[] populated, notWakeable=[], no fallback key; note says no agent delivery"
+  },
+  "sourceIdentity": {
+    "shallowCloneSafe": true,
+    "executableParentLookup": false,
+    "phases": [
+      "pre-install",
+      "post-install",
+      "offline"
+    ],
+    "exactHeadTreeCleanAndPackageLock": true,
+    "final5SourceDeltaPresent": true,
+    "final5PreservedBlobs": true,
+    "controlledMergeDeltas": true,
+    "consolidatedMergeAncestor": "17646e67a5047b0008acbd1e58576faba61aba5c",
+    "portableOffline": "exact HEAD/tree/manifest/blob hashes; no historical object reads",
+    "fullHistoryAncestry": "proven separately from the runtime verifier in the external exact-successor receipt",
+    "optionalFullHistoryPhase": null,
+    "consolidateIntoOneCommit": true,
+    "movingHelperFragments": false,
+    "supersededManifest": {
+      "path": "scripts/rume006/freeze-manifest-v2.json",
+      "status": "REMOVED_FROM_FINAL_SUCCESSOR",
+      "actualPredecessor": "df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e"
+    }
   },
   "correlationContract": {
     "beginMarker": "RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C",
     "endMarker": "RUME006_CORRELATION_JSONL_END_V3_6C4E478C",
-    "managerLogOrder": "G0, source/hash checks, behavior controls, independent readback, compact totals/audit/static/package, marked JSONL, EVIDENCE/END",
-    "jsonlProducers": "rume006-controls.test.mjs writes correlation.jsonl; verify-correlation.mjs independently validates and copies it; run-gate.sh prints it between unique LF-delimited marker lines after the test process exits.",
-    "inLaneReadback": "Separate Node process checks schema, required fields, stage semantics, nonces, sanitization, bytes and SHA-256, then writes correlation.raw.jsonl and reads it back byte-for-byte.",
-    "offlineExtraction": "extract-correlation.mjs slices exact bytes between unique marker lines without trim/split/newline conversion and requires length and SHA-256 equality with the in-lane readback.",
-    "markerLinesExcludedFromJsonl": true,
-    "preservedArtifacts": [
-      "raw JSONL bytes/SHA",
-      "manager-log extraction bytes/SHA",
-      "exact extraction command/method",
-      "in-lane readback bytes/SHA",
-      "source-vs-extraction-vs-readback equality assertion"
+    "producer": "rume006-controls.test.mjs writes sanitized correlation.jsonl",
+    "independentReadback": "verify-correlation.mjs runs as a separate post-test process and copies/readbacks bytes",
+    "managerLog": "complete unique-marker JSONL is emitted immediately after readback, before later stage logs",
+    "managerLogLimitChars": 2500,
+    "extraction": "extract-correlation.mjs byte-slices unique LF markers and validates length/SHA against readback",
+    "syntheticRunId": "synthetic-rume006-job-0001",
+    "runIdOverride": {
+      "env": "RUME006_HARNESS_JOB_ID",
+      "controls": "writes runId into both rows",
+      "verifyCorrelation": "passes expected job ID into validateCorrelationBytes",
+      "extractor": "passes expected job ID into validateCorrelationBytes and checks in-lane readback.job",
+      "selftest": "writes and passes the override to extractor",
+      "mapper": "maps manager job to the same override",
+      "defaultAndCustomProof": true
+    },
+    "managedMapping": "map-managed-job.mjs re-extracts from the preserved manager log and binds actual job/command/lane/source to identical raw/extraction/readback hashes",
+    "requiredFields": [
+      "jobId",
+      "questionNonce",
+      "resultNonce",
+      "questionId",
+      "threadId",
+      "deliveryIds",
+      "resultMessageId",
+      "wakeEventIds",
+      "stage",
+      "observedAt"
+    ],
+    "stages": [
+      "EVENT_ACK",
+      "RESULT_COMPLETE"
     ],
     "syntheticOnly": true,
     "liveProvider": false,
-    "liveRemoteEndpoint": false,
+    "realRemoteEndpoint": false,
     "realModelCalls": false
   },
-  "offlineProof": {
-    "path": "E:/agent-sync/reports/rume-rume006-20261227/correlation-freeze-v3/offline-proof-final",
-    "selftest": "E:/agent-sync/reports/rume-rume006-20261227/correlation-freeze-v3/offline-proof-final/selftest-result.json",
-    "extractionReceipt": "E:/agent-sync/reports/rume-rume006-20261227/correlation-freeze-v3/offline-proof-final/extracted-result/correlation-extraction-receipt.json",
-    "managerLogSampleBytes": 2217,
-    "managerLogSampleSha256": "215c301421d2000a6443a48a856ead4f3fbd47dcdc5f6b3c8ef5ffb7b6e29346",
-    "sourceRawJsonlBytes": 804,
-    "sourceRawJsonlSha256": "8bc17fb286c2b7551dfbc89f7e8473bef1613587a061a5ff0dd4dbc74974e526",
-    "managerExtractionBytes": 804,
-    "managerExtractionSha256": "8bc17fb286c2b7551dfbc89f7e8473bef1613587a061a5ff0dd4dbc74974e526",
-    "inLaneReadbackBytes": 804,
-    "inLaneReadbackSha256": "8bc17fb286c2b7551dfbc89f7e8473bef1613587a061a5ff0dd4dbc74974e526",
-    "sourceEqualsManagerExtractionEqualsRawCopy": true,
-    "extractedBytesEqualInLaneBytes": true,
-    "markerLinesExcluded": true,
-    "negativeControls": [
-      "missing END marker rejected",
-      "duplicate BEGIN marker rejected",
-      "stale readback SHA-256 rejected",
-      "altered payload bytes rejected"
+  "negativeControls": [
+    "missing END marker rejected",
+    "duplicate BEGIN marker rejected",
+    "stale readback SHA-256 rejected",
+    "altered payload bytes rejected",
+    "self-consistent forged manager-log chain rejected by re-extraction"
+  ],
+  "admission": {
+    "held": true,
+    "noNewJob": true,
+    "noReplayOrCancel": true,
+    "commandLimitChars": 4000,
+    "timeoutSeconds": 600,
+    "killAfterSeconds": 15,
+    "gates": [
+      "private Gitea publication and mirror match",
+      "exact final5 source composition and conflict receipt",
+      "offline extraction and manifest proof",
+      "Probe accepts exact commit/tree",
+      "fresh capacity 0/0/0 with no overlap",
+      "Mofongo authorizes one bounded managed job"
     ]
   },
-  "g0Preserved": "echo G0_NOOP_STOP_DRAIN_BEGIN; bounded sleep/TERM; echo G0_NOOP_STOP_DRAIN=OK wait_rc=$g0rc; failure exit 90",
-  "controlsPreserved": "RUME-004 durable structured to, RUME-005 dedupe/NOT_WAKEABLE, F1 indirect default/thread warnings, F2 blocked no-false-queued wording, auth/read/privacy boundaries, pause/resolve, reconnect, long-poll bystander isolation, blind retry non-idempotency, webhook ACK vs result, terminal reconciliation, source/hash checks, npm test, audit, typecheck, build, static, package evidence",
-  "packageEvidencePreserved": "pack-evidence.mjs prints VER/STB byte counts and SHA-256 plus META clean/dirty/sha/tree/version/versionMatches; compact output now precedes marked JSONL to avoid losing it at the manager 2,500-character boundary",
-  "shallowCloneCorrection": "Exact HEAD and tree are still mandatory. Parent existence is not asserted in the managed shallow clone; parent 4b186ef4 is recorded in this manifest and verified locally before freeze.",
-  "changedFileMeasuredHashes": {
-    "packages/rume/test/rume006-controls.test.mjs": {
-      "bytes": 29899,
-      "sha256": "5a0a289d71ee86b6ecefbf8eb6cf38e21072d8e017e2e4c0e80089b8a9f9ee34"
+  "runtimeStatus": "NOT TESTED",
+  "files": {
+    "package.json": {
+      "bytes": 1303,
+      "sha256": "4bbdd6fd1fb87d3c3af3749ec2574f9e6b53cdc75c2792d2c77ad76176abca5f"
+    },
+    "package-lock.json": {
+      "bytes": 99156,
+      "sha256": "249d0505eceaf2af06f3a9110ed1904f2b0c1857f0d864f776db932b802ad6e0"
+    },
+    "packages/rume/src/store.mjs": {
+      "bytes": 62405,
+      "sha256": "2c435ba1d7843b819cf5cb74888c429f11c924f846e10b8dbf8c4d900067b539"
+    },
+    "packages/rume/src/server.mjs": {
+      "bytes": 45662,
+      "sha256": "185d2f707f06c5aeac1b25a62571ee7e31300c8832db87720c6630be76c0ab5d"
+    },
+    "packages/rume/src/mcp.mjs": {
+      "bytes": 40393,
+      "sha256": "9b13659e2b6faba276c940e145d4c71e9f52855654d31cdee81101a0e9bf234e"
+    },
+    "packages/rume/src/cli.mjs": {
+      "bytes": 51839,
+      "sha256": "f2d00922839cfccf8276bf7eacf2bba08da18c921b04989ee38f0f356b5fac0c"
+    },
+    "packages/rume/test/bridge.test.mjs": {
+      "bytes": 46476,
+      "sha256": "c12d0db5506db093551ad1b0b0ed60a2e63a8a41a1b960ff2d9795ecd90eacae"
+    },
+    "packages/rume/test/delivery.test.mjs": {
+      "bytes": 69947,
+      "sha256": "00cac247115620ca2d828680156a32bbe96ed0c409c4351cced5cb58940b6da2"
+    },
+    "packages/rume/test/server.test.mjs": {
+      "bytes": 93308,
+      "sha256": "7f4b44d5bcc7428b6e05881545b82b60943f044d297b90a043fddb748971dc32"
     },
     "packages/rume/test/rume006-harness.test.mjs": {
       "bytes": 9168,
       "sha256": "d6caff470016a4e2076df6574723b1983e33b7ee2a68a923ce2b6edac243a604"
+    },
+    "packages/rume/test/rume006-controls.test.mjs": {
+      "bytes": 31264,
+      "sha256": "fb4ddbe3347c88c418587d3f14c74613951ad7b3b4e569eea5f0951cd8ebcd0a"
+    },
+    "docs/architecture.md": {
+      "bytes": 29769,
+      "sha256": "33964d5722eecd3b950777f23ba5870d886ec842fdfad70a70e11e52860988a5"
+    },
+    "docs/usage.md": {
+      "bytes": 28231,
+      "sha256": "9fd8b04ed7169ad9849615c52cbe064978bdf5bae7f229606cbad79ef9f61e9b"
     },
     "scripts/rume006/rume004.patch": {
       "bytes": 7772,
       "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
     },
     "scripts/rume006/run-gate.sh": {
-      "bytes": 6069,
-      "sha256": "3978853bee26df8736f7794a3b100857efb21498aa2c0a32378df01deec05a40"
+      "bytes": 1065,
+      "sha256": "d65a5c22861b1f099e2b94e92de5848faf7fbddf55bf7c8b8ea4792abe4ad57c"
+    },
+    "scripts/rume006/run-gate-core.sh": {
+      "bytes": 4955,
+      "sha256": "8e64d6b8793b64041fc7cf7c8a63ab559a47a40202af068139754443d765e9d1"
+    },
+    "scripts/rume006/manager-job-binding.json": {
+      "bytes": 737,
+      "sha256": "cf3768bfa02d1e823257b3e9aeefc41aa1f713d8289e8c3ce82d90771240889e"
+    },
+    "scripts/rume006/emit-correlation.sh": {
+      "bytes": 863,
+      "sha256": "874e1f7f229b0e7f3418d5e77f8f2148c7c2eee0683d1a5c2c7c74bb96ce3485"
+    },
+    "scripts/rume006/model-manager-boundary.mjs": {
+      "bytes": 3617,
+      "sha256": "7acd1b4c20141bb2b1f6302860cc28f03c6823ab27d5c68145fea2d93f297a90"
     },
     "scripts/rume006/correlation-evidence.mjs": {
       "bytes": 3964,
       "sha256": "e2e4407558d1c08486e074b7f18d167716df06906df3a6198adafe09bbbb6fc3"
     },
     "scripts/rume006/verify-correlation.mjs": {
-      "bytes": 1401,
-      "sha256": "6512616aea35203a23f7f92fb29dddf195d4991e1ee4ca7b05c8e0d4307e1fda"
+      "bytes": 1405,
+      "sha256": "3a8aaa7db9119adce1cbbe92995a1cd01065075806217076f1da7dba1b0587a4"
     },
     "scripts/rume006/extract-correlation.mjs": {
-      "bytes": 4404,
-      "sha256": "4dfd8628e382dc044421319f003ed05bfc6433f544e6973ae19e621c61f6c6d1"
+      "bytes": 4599,
+      "sha256": "1011a4ce503feba54033a3a6a95c882f7bd7a03e68b42bee7e6e1687f62b71a3"
     },
     "scripts/rume006/selftest-correlation-extraction.mjs": {
-      "bytes": 7355,
-      "sha256": "b695d49a8351d4a12a7d3e84f45c971dcf4298be3ba6420a25fa3553ba6b1e35"
+      "bytes": 7559,
+      "sha256": "c9f809fcba77e630cdaca0d773424040deb25d10e6388f6e6f1d376bc495b230"
+    },
+    "scripts/rume006/map-managed-job.mjs": {
+      "bytes": 6012,
+      "sha256": "ead2d3333886c081b2f25553aacf09670a0eff97ac14b588e7120eebcff5e5ee"
     },
     "scripts/rume006/pack-evidence.mjs": {
-      "bytes": 799,
-      "sha256": "b0ed94523c10ca461ede7959d5be37df100b85d416f714654ab534cebe01e50e"
+      "bytes": 2218,
+      "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
+    },
+    "scripts/rume006/generate-manifest.mjs": {
+      "bytes": 9555,
+      "sha256": "bd878983e99470997b4e03dc970ea14b40567aebb46fc1cd5f1f34ba03940aea"
+    },
+    "scripts/rume006/verify-manifest.mjs": {
+      "bytes": 9829,
+      "sha256": "ea485bef53551e1c04492599379e8a560ea7fb4d21fc4031dd282577cebcaf75"
+    },
+    "scripts/rume006/verify-manager-chain.mjs": {
+      "bytes": 3731,
+      "sha256": "6ce3426e7d03ec6ccf42b5d1f2fe3d2a2af3e0437700a7cfd58452dfa4099972"
     }
-  },
-  "runtimeStatus": "NOT TESTED on AWS; source/launcher-only correction. No AWS job submitted.",
-  "remainingGates": [
-    "Probe independently accepts exact v3 candidate SHA/tree and evidence controls",
-    "Mofongo rechecks live Build Box 0/0/0 and explicitly authorizes one job",
-    "Only then admit the v3 launcher, track that same job to terminal, preserve manager evidence and verify lane release"
-  ]
+  }
 }

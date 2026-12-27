@@ -341,6 +341,7 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     assert.equal(indirectDefault.json.routed, 'default-agent')
     assert.equal(indirectDefault.json.deliveries.length, 1)
     assert.equal(indirectDefault.json.deliveries[0].recipient, 'worker')
+    assert.equal(indirectDefault.json.deliveries[0].state, 'queued')
     assert.deepEqual(indirectDefault.json.notWakeable, [
       { recipient: 'worker', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' },
     ])
@@ -352,16 +353,18 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     })
     assert.equal(indirectThread.json.routed, 'thread')
     assert.ok(indirectThread.json.deliveries.some((d) => d.recipient === 'worker'))
-    assert.ok(
+    const threadWorkerDelivery = indirectThread.json.deliveries.find((d) => d.recipient === 'worker')
+    assert.equal(threadWorkerDelivery?.state, 'queued')
+    assert.equal(
       indirectThread.json.notWakeable.some((n) => n.recipient === 'worker' && n.reason === 'NOT_WAKEABLE'),
+      true,
     )
 
     // Online control is never labeled NOT_WAKEABLE.
     const onlineMsg = await ctx.owner('POST', '/api/messages', { to: ['beta'], text: 'online ping' })
     assert.deepEqual(onlineMsg.json.notWakeable, [])
 
-    // R6-08 (F2): pair-limit blocked send to offline/no-target worker must NOT claim queued.
-    // Note: owner sends above cleared alpha|worker pairLog while leaving alpha agentDeliveryLog at 1.
+    // R6-08 (F2): pair/rate-limit blocked sends must not claim a queued delivery.
     const okPair1 = await alphaMcp.toolCall(3, 'rume_send', { to: ['worker'], text: 'pair 1/2' })
     assert.equal(okPair1.payload.deliveries.length, 1)
     const okPair2 = await alphaMcp.toolCall(4, 'rume_send', { to: ['worker'], text: 'pair 2/2' })
@@ -370,20 +373,18 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     assert.equal(blockedPair.payload.deliveries.length, 0)
     assert.deepEqual(blockedPair.payload.blocked, [{ recipient: 'worker', reason: 'pair-limit' }])
     assert.deepEqual(blockedPair.payload.notWakeable, [])
-    assert.equal(blockedPair.payload.fallback, undefined)
-    assert.match(blockedPair.payload.note || '', /blocked/i)
-    assert.match(blockedPair.payload.note || '', /not queued/i)
+    assert.equal(Object.hasOwn(blockedPair.payload, 'fallback'), false)
+    assert.match(blockedPair.payload.note || '', /saved|blocked/i)
+    assert.match(blockedPair.payload.note || '', /delivery/i)
 
-    // R6-08 (F2): agent-rate-limit blocked send (alpha budget=3 used above).
-    // Owner ping clears pairLog for alpha|worker so agent-rate-limit triggers instead of pair-limit.
     await ctx.owner('POST', '/api/messages', { to: ['worker'], text: 'clear pair log' })
     const blockedRate = await alphaMcp.toolCall(6, 'rume_send', { to: ['worker'], text: 'budget 4 blocked' })
     assert.equal(blockedRate.payload.deliveries.length, 0)
     assert.equal(blockedRate.payload.blocked[0]?.reason, 'agent-rate-limit')
     assert.deepEqual(blockedRate.payload.notWakeable, [])
-    assert.equal(blockedRate.payload.fallback, undefined)
-    assert.match(blockedRate.payload.note || '', /blocked/i)
-    assert.match(blockedRate.payload.note || '', /not queued/i)
+    assert.equal(Object.hasOwn(blockedRate.payload, 'fallback'), false)
+    assert.match(blockedRate.payload.note || '', /saved|blocked/i)
+    assert.match(blockedRate.payload.note || '', /delivery/i)
 
     // Restart preserves explicit `to` handoff.
     const handoffId = handoff.json.message.id
@@ -534,6 +535,37 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(wRes.json.messages[0].id, followUp.json.message.id)
     assert.equal(bRes.status, 200)
     assert.equal(bRes.json.count, 0)
+
+    // Queue a fresh worker delivery, then abort a separate empty-inbox poll.
+    const abortProbe = await ctx.owner('POST', '/api/messages', { to: ['worker'], text: 'abort-probe' })
+    assert.equal(abortProbe.status, 200)
+    const abortProbeId = abortProbe.json.message.id
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    let timer
+    const pending = fetch(`${ctx.url}/api/inbox?wait=5&agent=bystander`, {
+      headers: { Authorization: `Bearer ${KEY_BYSTANDER}` },
+      signal: controller.signal,
+    })
+    timer = setTimeout(() => controller.abort(), 75)
+    let abortError
+    try {
+      await pending
+    } catch (error) {
+      abortError = error
+    } finally {
+      clearTimeout(timer)
+    }
+    assert.ok(Date.now() - startedAt < 1500, 'abort did not interrupt the pending long poll promptly')
+    assert.equal(abortError?.name, 'AbortError')
+    assert.equal(abortError?.code, 20)
+
+    // The aborted empty-inbox poll must not consume worker's queued delivery.
+    const workerAfterAbort = await ctx.agent('GET', '/api/inbox?wait=0', undefined, KEY_WORKER)
+    assert.equal(workerAfterAbort.json.count, 1)
+    assert.equal(workerAfterAbort.json.messages[0].id, abortProbeId)
+    const bystanderAfterAbort = await ctx.agent('GET', '/api/inbox?wait=0', undefined, KEY_BYSTANDER)
+    assert.equal(bystanderAfterAbort.json.count, 0)
 
     // R6-15: deterministic result completion and correlation.
     const workerMcp = await ctx.mcpSession(KEY_WORKER)

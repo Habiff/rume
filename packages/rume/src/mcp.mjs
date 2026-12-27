@@ -87,12 +87,6 @@ function clampInt(value, min, max, fallback) {
 function mapReceipts(response) {
   const message = response?.message || {}
   const deliveries = Array.isArray(response?.deliveries) ? response.deliveries : []
-  const blocked = Array.isArray(response?.blocked) ? response.blocked : []
-  const blockedRecipients = new Set(blocked.map((b) => b.recipient))
-  const queuedRecipients = new Set(deliveries.filter((d) => d.state === 'queued').map((d) => d.recipient))
-  const notWakeable = (Array.isArray(response?.notWakeable) ? response.notWakeable : []).filter(
-    (entry) => entry && queuedRecipients.has(entry.recipient) && !blockedRecipients.has(entry.recipient),
-  )
   return {
     ok: true,
     id: message.id || response?.id || null,
@@ -112,25 +106,20 @@ function mapReceipts(response) {
     })),
     unknown: message.unknown || [],
     archived: message.archived || [],
-    blocked,
-    notWakeable,
-    ...(notWakeable.length
+    blocked: response?.blocked || [],
+    notWakeable: response?.notWakeable || [],
+    ...(Array.isArray(response?.notWakeable) && response.notWakeable.length
       ? {
           fallback:
             'Recipient is offline and NOT_WAKEABLE. The message is queued for a live inbox; ask the owner to add a wake target or choose another agent.',
         }
       : {}),
-    ...(deliveries.length === 0 && blocked.length > 0 && !message.paused
+    ...(Array.isArray(response?.deliveries) && response.deliveries.length === 0 && !message.paused
       ? {
           note:
-            'Delivery was blocked by loop protection or rate limit and was not queued for a live inbox.',
+            'Saved with no agent delivery. The send was blocked by a pair/rate limit or produced no deliverable recipient. Mention a registered agent with @name or pass to, or ask the owner to check the pause setting.',
         }
-      : deliveries.length === 0 && !message.paused
-        ? {
-            note:
-              'Saved with no agent delivery. Mention a registered agent with @name or pass to, or ask the owner to check the pause setting.',
-          }
-        : {}),
+      : {}),
   }
 }
 
@@ -626,12 +615,17 @@ export class RumeBridge {
       }
       if (target) recipients.push(target)
     }
+    // Auto-resolved reply authors must not become an explicit `to` that
+    // rejects the whole reply when that author has since been archived. The
+    // existing mention path records archived names without a delivery and
+    // still stores the reply. An explicit user-supplied `to` remains strict.
+    const explicitReplyTo = normalizeRecipients(args.to).length > 0
     const body = addressText(text, recipients)
     const channel = args.channel ? String(args.channel).trim() : root.channel || this.profile.channel || 'general'
-    const response = await this.client.sendMessage(
-      { text: body, channel, replyTo: messageId, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
-      'agent',
-    )
+    const payload = { text: body, channel, replyTo: messageId, from: this.profile.name }
+    if (explicitReplyTo) payload.to = recipients
+    else if (recipients.length) payload.inferredTo = recipients
+    const response = await this.client.sendMessage(payload, 'agent')
     return {
       ...mapReceipts(response),
       replyTo: messageId,

@@ -367,7 +367,7 @@ test('NOT_WAKEABLE fallback is truthful and keeps a live-inbox path', async () =
   }
 })
 
-test('RUME-004 durable addressed handoff persists to and rejects invalid recipients', async () => {
+test('RUME-004 durable addressed handoff persists explicit recipients and rejects invalid input', async () => {
   const home = mkdtempSync(join(tmpdir(), 'rume-handoff-'))
   let ctx = await start({ home })
   try {
@@ -378,31 +378,93 @@ test('RUME-004 durable addressed handoff persists to and rejects invalid recipie
     await ctx.owner('POST', '/api/control', { defaultAgent: 'alice' })
     ctx.offline('bob')
 
+    // Explicit to is durable data, not a side effect of editable @mention text.
     const sent = await ctx.owner('POST', '/api/messages', { text: 'handoff', to: ['bob', '@bob'] })
-    assert.equal(sent.status, 200)
+    assert.equal(sent.status, 200, sent.text)
     assert.deepEqual(sent.json.message.to, ['bob'])
     assert.equal(sent.json.routed, 'to')
     assert.equal(sent.json.deliveries.length, 1)
     assert.equal(sent.json.deliveries[0].recipient, 'bob')
     assert.deepEqual(sent.json.notWakeable, [{ recipient: 'bob', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' }])
+    assert.equal(ctx.server.store.data.deliveries.some((d) => d.recipient === 'alice'), false)
 
-    const n = ctx.server.store.data.messages.length
-    for (const [to, code] of [[['ghost'], 'unknown-recipient'], [['arch'], 'archived-recipient'], [{}, 'invalid-to'], [Array.from({ length: 11 }, (_, i) => `a${i}`), 'too-many-recipients']]) {
+    // Online recipients are addressed without a false NOT_WAKEABLE warning.
+    await ctx.register('online-worker')
+    const online = await ctx.owner('POST', '/api/messages', { text: 'online handoff', to: 'online-worker' })
+    assert.equal(online.status, 200, online.text)
+    assert.deepEqual(online.json.message.to, ['online-worker'])
+    assert.equal(online.json.routed, 'to')
+    assert.deepEqual(online.json.notWakeable, [])
+    assert.equal(online.json.deliveries.length, 1)
+
+    // Whitespace-padded names normalize; empty entries do not fall through.
+    const padded = await ctx.owner('POST', '/api/messages', { text: 'padded handoff', to: ' online-worker ' })
+    assert.equal(padded.status, 200, padded.text)
+    assert.deepEqual(padded.json.message.to, ['online-worker'])
+
+    // Mixed explicit recipient and @mention deduplicates delivery and warning.
+    ctx.offline('online-worker')
+    const mixed = await ctx.owner('POST', '/api/messages', { text: '@online-worker please take this', to: ['online-worker'] })
+    assert.equal(mixed.status, 200, mixed.text)
+    assert.deepEqual(mixed.json.message.to, ['online-worker'])
+    assert.equal(mixed.json.routed, 'to')
+    assert.equal(mixed.json.deliveries.length, 1)
+    assert.deepEqual(mixed.json.notWakeable, [
+      { recipient: 'online-worker', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' },
+    ])
+
+    // Rejected handoffs are side-effect free: no messages or pair-log changes.
+    ctx.server.store.data.pairLog.push({ pair: 'alice|bob', at: Date.now() })
+    ctx.server.store.data.agentDeliveryLog.push({ at: Date.now(), agent: 'alice' })
+    const before = {
+      messages: ctx.server.store.data.messages.length,
+      deliveries: ctx.server.store.data.deliveries.length,
+      pairLog: JSON.stringify(ctx.server.store.data.pairLog),
+      agentDeliveryLog: JSON.stringify(ctx.server.store.data.agentDeliveryLog),
+      seq: ctx.server.store.seq,
+    }
+    for (const [to, code] of [
+      [['bob', 'ghost'], 'unknown-recipient'],
+      [['arch'], 'archived-recipient'],
+      [['constructor'], 'unknown-recipient'],
+      [['toString'], 'unknown-recipient'],
+      ['@', 'invalid-to'],
+      [['@@'], 'invalid-to'],
+      ['   ', 'invalid-to'],
+      [[''], 'invalid-to'],
+      [{}, 'invalid-to'],
+      [[42], 'invalid-to'],
+      [[null], 'invalid-to'],
+      [Array.from({ length: 11 }, () => 'bob'), 'too-many-recipients'],
+      [Array.from({ length: 11 }, (_, i) => `a${i}`), 'too-many-recipients'],
+    ]) {
       const r = await ctx.owner('POST', '/api/messages', { text: 'x', to })
-      assert.equal(r.status, 400)
+      assert.equal(r.status, 400, `${code}: ${r.text}`)
       assert.equal(r.json.code, code)
     }
-    assert.equal(ctx.server.store.data.messages.length, n)
+    assert.equal(ctx.server.store.data.messages.length, before.messages)
+    assert.equal(ctx.server.store.data.deliveries.length, before.deliveries)
+    assert.equal(JSON.stringify(ctx.server.store.data.pairLog), before.pairLog)
+    assert.equal(JSON.stringify(ctx.server.store.data.agentDeliveryLog), before.agentDeliveryLog)
+    assert.equal(ctx.server.store.seq, before.seq)
 
+    // Restart before fetch: message, thread, address and exact delivery id survive.
     const id = sent.json.message.id
+    const threadId = sent.json.threadId
+    const deliveryId = sent.json.deliveries[0].id
     await ctx.close()
     ctx = await start({ home })
     const st = await ctx.owner('GET', `/api/messages/status?id=${encodeURIComponent(id)}`)
     assert.deepEqual(st.json.message.to, ['bob'])
+    assert.equal(st.json.message.threadId, threadId)
+    assert.equal(st.json.deliveries[0].id, deliveryId)
     assert.equal(st.json.deliveries[0].state, 'queued')
     const inbox = await ctx.agent('GET', '/api/inbox?agent=bob')
     assert.equal(inbox.json.count, 1)
     assert.deepEqual(inbox.json.messages[0].to, ['bob'])
+    assert.equal(inbox.json.messages[0].id, id)
+    assert.equal(inbox.json.messages[0].deliveryId, deliveryId)
+    assert.equal((await ctx.agent('GET', '/api/inbox?agent=bob')).json.count, 0)
   } finally {
     await ctx.close()
     rmSync(home, { recursive: true, force: true })

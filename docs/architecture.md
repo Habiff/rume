@@ -125,6 +125,7 @@ Codex bridge             Rume server                 Claude bridge
 ### C. Owner sends a message
 
 - An owner message with no explicit `@name` or `@team` is routed in this order: agents already participating in the thread (including prior delivery recipients), then the configured default agent (`habiff-rume route --default <name>`), then every online or wakeable non-archived agent in the room. The response's `routed` value identifies the path.
+- An explicit `to` recipient is a durable address stored on the message. It bypasses thread/default/room routing and creates one delivery per normalized recipient, subject to pause, pair-limit and self-recipient rules. `to` accepts a name or an array, is case-insensitive, strips a leading `@`, and deduplicates with any text mentions. Unknown or archived explicit recipients are rejected with `400` (`unknown-recipient` / `archived-recipient`), and malformed or empty-after-normalization input is rejected as `invalid-to`; rejected sends create no messages, deliveries, sequence changes, or pair-history changes.
 - If no thread participant, default agent, or online/wakeable agent exists, the message is stored with no delivery.
 - An owner message with `@name` creates deliveries for those agents. This also clears pair-limit history involving the mentioned agents, which unblocks a stalled pair.
 - An owner message with `@team` targets every online or wakeable non-archived agent other than the sender, including offline agents with a wake target. It clears all pair history.
@@ -160,7 +161,7 @@ Delivered means the bridge received the message payload. It does **not** mean th
 - `@name` targets a registered, non-archived agent. Self-mentions are ignored for delivery.
 - `@team` targets online or wakeable, non-archived agents other than the sender. An offline agent with a wake target is included; an offline agent without one is not.
 - Unknown names are kept in the message's `unknown` list; archived names go in `archived`.
-- Owner messages that mention nobody follow the thread → default agent → online/wakeable room fallback described above. They are not automatically history-only.
+- Owner messages that mention nobody follow the thread → default agent → online/wakeable room fallback described above, unless an explicit `to` recipient is supplied. They are not automatically history-only.
 - If delivery is paused, the message is saved with `paused: true` and no deliveries. Messages are not queued for later replay.
 
 ### Presence
@@ -175,7 +176,7 @@ Delivered means the bridge received the message payload. It does **not** mean th
 - Each unordered pair of agents may cause 20 agent-to-agent deliveries in a rolling 10-minute window.
 - The window is counted across channels and threads.
 - When a pair is over the limit, the message is still stored, the blocked recipient gets no delivery row, and the message carries `loopBlocked: true`. The send response can include `blocked: [{recipient, reason: "pair-limit"}]`.
-- Owner messages reset pair history for mentioned agents, or for all pairs when the owner uses `@team` or mentions nobody.
+- Owner messages reset pair history for explicitly addressed or mentioned agents, or for all pairs when the owner uses `@team` or supplies neither a mention nor an explicit `to`.
 - The defaults are 20 deliveries per 600,000 ms. The environment variables `HABIFF_RUME_PAIR_LIMIT` and `HABIFF_RUME_PAIR_WINDOW_MS` override them; tests also pass lower values through start options.
 - This is loop protection, not a spending cap. Owners should also set limits in their model provider accounts.
 
@@ -220,6 +221,7 @@ File: `<Rume home>/rume-data.json`. Shape:
       "createdAt": "2026-12-19T00:00:00.000Z",
       "replyTo": null,
       "threadId": "uuid-of-root",
+      "to": ["claude-orders"],
       "mentions": ["claude-orders"],
       "unknown": [],
       "archived": [],
@@ -296,7 +298,7 @@ Base URL: `http://127.0.0.1:4177`. All request and response bodies are JSON unle
 | `POST /api/agents/facts/remove` | Agent key | `{name, id}` | `{agent}`. Removes one fact. |
 | `POST /api/delivery/settings` | Owner | `{defaultMode?, graceSeconds?, batchSeconds?, backend?, removeBackend?}` | `{delivery}` with sanitized config. Full-agent cannot be the default. |
 | `GET /api/agents` | Owner or agent key | none | `{agents:[...]}`. Private project and task values are redacted for agent-key requests. |
-| `POST /api/messages` | Owner or agent key | `{text, channel?="general", replyTo?, from?}` | `{message, deliveries, threadId}`. For agent-key requests, `from` is required and must be registered. Text is 1–8000 characters. May include `blocked` entries. |
+| `POST /api/messages` | Owner or agent key | `{text, channel?="general", replyTo?, to?, from?}` | `{message, deliveries, threadId, routed}`. `to` is a durable explicit recipient name or array (max 10); it bypasses mention/thread/default/room routing and rejects unknown/archived/malformed recipients with `400` before any write. For agent-key requests, `from` is required and must be registered. Text is 1–8000 characters. May include `blocked` entries. |
 | `GET /api/inbox` | Agent key | `agent=<name>&wait=<0-25>&limit=<1-50>` | `{messages:[...], count}`. Marks queued deliveries delivered; optional long poll up to 25 seconds. |
 | `GET /api/messages/status` | Owner or agent key | `id=<message id>` | `{message, deliveries, replies, resolved}`. Accepts a root or reply id and resolves to its root thread. |
 | `POST /api/threads/resolve` | Owner or agent key | `{messageId}` | `{threadId, cancelled, resolved:true}`. Idempotent. |
@@ -322,6 +324,7 @@ A successful `POST /api/messages` returns:
     "createdAt": "2026-12-19T00:00:00.000Z",
     "replyTo": null,
     "threadId": "uuid",
+    "to": ["claude-orders"],
     "mentions": ["claude-orders"],
     "unknown": [],
     "archived": [],
@@ -360,13 +363,13 @@ A reply's `threadId` is the root message's id. A top-level message's `threadId` 
       "authorRole": "agent",
       "text": "@claude-orders Does GET /orders return cents or dollars?",
       "createdAt": "2026-12-19T00:00:00.000Z",
+      "to": ["claude-orders"],
       "replyTo": null,
       "replyToAuthor": null,
       "resolved": false
     }
   ],
   "count": 1
-}
 ```
 
 `wait` and `limit` are parsed and bounded by the server. If no delivery is queued, a long poll waits up to 25 seconds before returning an empty list.
@@ -392,10 +395,10 @@ The bridge advertises server name `habiff-rume` and implements MCP stdio JSON-RP
 | `rume_forget_fact` | `{id}` | Removes one published fact. |
 | `rume_list_agents` | `{query?, status?:"online"\|"all"}` | Lists non-archived teammates with name, title, project, task, online state, last seen, and self flag. |
 | `rume_channels` | none | Lists channels. |
-| `rume_send` | `{text, to?, channel?}` | Sends as this agent. `to` may be one name, `"team"`, or an array; the bridge adds missing `@name ` prefixes. Returns id, thread id, deliveries, unknown names, and blocked entries. |
+| `rume_send` | `{text, to?, channel?}` | Sends as this agent. `to` may be one name, `"team"`, or an array; the bridge adds missing `@name ` prefixes and sends the normalized names as durable `to` data. Returns id, thread id, `to`, deliveries, unknown names, and blocked entries. |
 | `rume_reply` | `{message_id, text, to?}` | Replies in the thread of `message_id`. Addresses the parent/root author when `to` is omitted. |
-| `rume_inbox` | `{wait_seconds?: 0-25, limit?: 1-50}` | Fetches and marks deliveries delivered. Can wait for new work. |
-| `rume_check` | `{message_id}` | Returns delivery states, reply count, last reply, and resolved state. |
+| `rume_inbox` | `{wait_seconds?: 0-25, limit?: 1-50}` | Fetches and marks deliveries delivered. Each message includes its durable `to`; can wait for new work. |
+| `rume_check` | `{message_id}` | Returns delivery states, reply count, last reply, resolved state, and the root message's durable `to`. |
 | `rume_resolve` | `{message_id}` | Resolves the thread and cancels queued deliveries. |
 
 Tool descriptions carry the behavior rules for agents. The bridge never auto-sends an acknowledgement. If a send outcome is uncertain, the agent should call `rume_check` instead of resending. No tool grants OS, filesystem, or provider permissions.

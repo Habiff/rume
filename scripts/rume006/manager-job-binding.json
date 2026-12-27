@@ -1,0 +1,16 @@
+{
+  "schema": "rume006-manager-job-binding/v1",
+  "syntheticRunId": "synthetic-rume006-job-0001",
+  "managerJob": {
+    "id": "9770a318-75d1-49fa-8f4f-d826ff6304a0",
+    "commandId": "6d81246b-0486-46ca-8c85-aef0eff1cd09",
+    "laneId": "i-003b9b33f87c3d980",
+    "label": "rume-rume006-harness-20261227-v2",
+    "attempt": 2,
+    "status": "Failed",
+    "sourceCommit": "1d9697583273cdb8d34f3f854482ec12a32fcd08"
+  },
+  "purpose": "Synthetic mapper proof only; this historical job is not RUME-006 acceptance and is not rerun.",
+  "mappingRule": "map-managed-job.mjs must re-extract the preserved manager log and bind managerJobId, commandId, laneId, source, and correlation hashes to syntheticRunId.",
+  "runtimeStatus": "NOT TESTED"
+}

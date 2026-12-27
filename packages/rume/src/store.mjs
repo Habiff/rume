@@ -69,11 +69,23 @@ export function parseMentions(text) {
 }
 
 function normalizeExplicitTo(to) {
-  if (to === undefined || to === null || to === '') return []
+  if (to === undefined || to === null) return []
   if (typeof to !== 'string' && !Array.isArray(to)) {
     throw new RumeError('to must be an agent name or an array of agent names.', 400, 'invalid-to')
   }
-  const items = Array.isArray(to) ? to : to.split(/[,\s]+/)
+  if (Array.isArray(to) && to.length > 10) {
+    throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
+  }
+  // An explicitly empty string or array means no explicit address. Any other
+  // supplied value must produce at least one real name; malformed input must
+  // never silently fall through to thread/default/room routing.
+  if (typeof to === 'string' && to.length === 0) return []
+  if (Array.isArray(to) && to.length === 0) return []
+  const source = typeof to === 'string' ? to.trim() : to
+  if (typeof source === 'string' && !source) {
+    throw new RumeError('to must contain at least one non-empty agent name.', 400, 'invalid-to')
+  }
+  const items = Array.isArray(source) ? source : source.split(/[,\s]+/)
   const out = []
   const seen = new Set()
   for (const raw of items) {
@@ -81,11 +93,21 @@ function normalizeExplicitTo(to) {
       throw new RumeError('to entries must be strings.', 400, 'invalid-to')
     }
     const name = raw.trim().replace(/^@+/, '').toLowerCase()
-    if (!name || seen.has(name)) continue
+    if (!name) {
+      throw new RumeError('to must contain at least one non-empty agent name.', 400, 'invalid-to')
+    }
+    if (seen.has(name)) continue
     seen.add(name)
     out.push(name)
   }
+  if (out.length > 10) {
+    throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
+  }
   return out
+}
+
+function hasOwnAgent(agents, name) {
+  return Object.prototype.hasOwnProperty.call(agents, name)
 }
 
 export function createEmptyData(nowIso) {
@@ -877,14 +899,28 @@ export class RumeStore {
     const nowMs = this.now()
     const nowIso = isoAt(nowMs)
     const paused = !!this.data.settings.paused
-    const agentBudget = authorRole === 'agent' ? this.agentDeliveryBudget(nowMs) : null
 
-    // Owner replies can unblock a stuck pair; clear history before counting.
+    // Validate and normalize every explicit recipient before mutating pair
+    // history or any other state. A rejected handoff must leave no trace.
     const explicitTo = normalizeExplicitTo(input.to)
-    if (explicitTo.length > 10) {
+    const inferredTo = normalizeExplicitTo(input.inferredTo)
+    const durableTo = explicitTo.length ? explicitTo : inferredTo
+    if (durableTo.length > 10) {
       throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
     }
+    for (const name of explicitTo) {
+      if (name === 'owner' || name === 'team') continue
+      if (!hasOwnAgent(this.data.agents, name)) {
+        throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
+      }
+      const agent = this.data.agents[name]
+      if (agent.archived) throw new RumeError(`Recipient "${name}" is archived.`, 400, 'archived-recipient')
+    }
+
     const mentions = parseMentions(rawText)
+    const agentBudget = authorRole === 'agent' ? this.agentDeliveryBudget(nowMs) : null
+    // Owner replies can unblock a stuck pair; clear history only after all
+    // explicit recipients have passed validation.
     if (authorRole === 'owner') this.clearPairLogForOwner([...explicitTo, ...mentions])
     this.data.pairLog = this.data.pairLog.filter((entry) => nowMs - entry.at < this.pairWindowMs)
 
@@ -898,8 +934,15 @@ export class RumeStore {
       seenRecipients.add(name)
       recipients.push(name)
     }
-    const allTargets = [...explicitTo.map((n) => [n, true]), ...mentions.map((n) => [n, false])]
-    for (const [name, isExplicit] of allTargets) {
+    const targetFlags = new Map()
+    for (const [name, isExplicit] of [
+      ...explicitTo.map((n) => [n, true]),
+      ...inferredTo.map((n) => [n, false]),
+      ...mentions.map((n) => [n, false]),
+    ]) {
+      targetFlags.set(name, targetFlags.get(name) || isExplicit)
+    }
+    for (const [name, isExplicit] of targetFlags) {
       if (name === 'owner') continue
       if (name === 'team') {
         for (const agent of Object.values(this.data.agents)) {
@@ -908,7 +951,7 @@ export class RumeStore {
         }
         continue
       }
-      const agent = this.data.agents[name]
+      const agent = hasOwnAgent(this.data.agents, name) ? this.data.agents[name] : null
       if (!agent) {
         if (isExplicit) throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
         unknown.push(name)
@@ -934,7 +977,7 @@ export class RumeStore {
     // An owner message that names nobody still has to reach someone.
     // Order: agents already in the thread, then the owner's default agent,
     // then the room (every online or wakeable agent).
-    let routed = explicitTo.length ? 'to' : (mentions.length ? 'mention' : null)
+    let routed = explicitTo.length || inferredTo.length ? 'to' : (mentions.length ? 'mention' : null)
     const namedSomeone = explicitTo.length > 0 || mentions.length > 0
     if (authorRole === 'owner' && recipients.length === 0 && !namedSomeone) {
       if (replyTarget) {
@@ -981,7 +1024,7 @@ export class RumeStore {
       createdAt: nowIso,
       replyTo: replyTarget ? replyTarget.id : null,
       threadId,
-      to: explicitTo,
+      to: durableTo,
       mentions,
       unknown,
       archived,
@@ -1034,7 +1077,9 @@ export class RumeStore {
       const agent = this.data.agents[delivery.recipient]
       if (agent && !this.isOnline(agent, nowMs) && !this.isWakeable(delivery.recipient)) {
         notWakeableSeen.add(delivery.recipient)
-        notWakeable.push({ recipient: delivery.recipient, reason: 'NOT_WAKEABLE', fallback: 'live-inbox' })
+        if (!notWakeable.some((entry) => entry.recipient === delivery.recipient)) {
+          notWakeable.push({ recipient: delivery.recipient, reason: 'NOT_WAKEABLE', fallback: 'live-inbox' })
+        }
       }
     }
     this.data.messages.push(message)

@@ -158,6 +158,15 @@ const manifest = {
     managerLogLimitChars: 2500,
     extraction: 'extract-correlation.mjs byte-slices unique LF markers and validates length/SHA against readback',
     syntheticRunId: 'synthetic-rume006-job-0001',
+    runIdOverride: {
+      env: 'RUME006_HARNESS_JOB_ID',
+      controls: 'writes runId into both rows',
+      verifyCorrelation: 'passes expected job ID into validateCorrelationBytes',
+      extractor: 'passes expected job ID into validateCorrelationBytes and checks in-lane readback.job',
+      selftest: 'writes and passes the override to extractor',
+      mapper: 'maps manager job to the same override',
+      defaultAndCustomProof: true,
+    },
     managedMapping: 'map-managed-job.mjs re-extracts from the preserved manager log and binds actual job/command/lane/source to identical raw/extraction/readback hashes',
     requiredFields: [
       'jobId',

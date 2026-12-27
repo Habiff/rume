@@ -100,6 +100,8 @@ assert.equal(manifest.sourceIdentity?.supersededManifest?.status, 'REMOVED_FROM_
 assert.equal(manifest.sourceIdentity?.supersededManifest?.actualPredecessor, 'df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e')
 assert.equal(manifest.sourceIdentity?.consolidateIntoOneCommit, true)
 assert.equal(manifest.sourceIdentity?.movingHelperFragments, false)
+assert.equal(manifest.correlationContract?.runIdOverride?.env, 'RUME006_HARNESS_JOB_ID')
+assert.equal(manifest.correlationContract?.runIdOverride?.defaultAndCustomProof, true)
 const storedV2 = spawnSync('git', ['cat-file', '-e', 'HEAD:scripts/rume006/freeze-manifest-v2.json'], { encoding: 'utf8' })
 assert.notEqual(storedV2.status, 0, 'stale freeze-manifest-v2.json must be removed from the final successor')
 for (const [file, expected] of Object.entries(manifest.parent.preservedBlobs || {})) {

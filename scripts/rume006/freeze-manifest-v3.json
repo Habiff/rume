@@ -143,6 +143,15 @@
     "managerLogLimitChars": 2500,
     "extraction": "extract-correlation.mjs byte-slices unique LF markers and validates length/SHA against readback",
     "syntheticRunId": "synthetic-rume006-job-0001",
+    "runIdOverride": {
+      "env": "RUME006_HARNESS_JOB_ID",
+      "controls": "writes runId into both rows",
+      "verifyCorrelation": "passes expected job ID into validateCorrelationBytes",
+      "extractor": "passes expected job ID into validateCorrelationBytes and checks in-lane readback.job",
+      "selftest": "writes and passes the override to extractor",
+      "mapper": "maps manager job to the same override",
+      "defaultAndCustomProof": true
+    },
     "managedMapping": "map-managed-job.mjs re-extracts from the preserved manager log and binds actual job/command/lane/source to identical raw/extraction/readback hashes",
     "requiredFields": [
       "jobId",
@@ -271,16 +280,16 @@
       "sha256": "e2e4407558d1c08486e074b7f18d167716df06906df3a6198adafe09bbbb6fc3"
     },
     "scripts/rume006/verify-correlation.mjs": {
-      "bytes": 1333,
-      "sha256": "ffc2c5346835c5d52e5ff8c68a3380dfcc2c9750308372649f0f3d1cc39c3de4"
+      "bytes": 1405,
+      "sha256": "3a8aaa7db9119adce1cbbe92995a1cd01065075806217076f1da7dba1b0587a4"
     },
     "scripts/rume006/extract-correlation.mjs": {
-      "bytes": 4336,
-      "sha256": "0125e6494030e96aa7128714aef19ca0b3c5d24932f8c2dc4735c6178c7037e1"
+      "bytes": 4599,
+      "sha256": "1011a4ce503feba54033a3a6a95c882f7bd7a03e68b42bee7e6e1687f62b71a3"
     },
     "scripts/rume006/selftest-correlation-extraction.mjs": {
-      "bytes": 7355,
-      "sha256": "b695d49a8351d4a12a7d3e84f45c971dcf4298be3ba6420a25fa3553ba6b1e35"
+      "bytes": 7559,
+      "sha256": "c9f809fcba77e630cdaca0d773424040deb25d10e6388f6e6f1d376bc495b230"
     },
     "scripts/rume006/map-managed-job.mjs": {
       "bytes": 6012,
@@ -291,12 +300,12 @@
       "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
     },
     "scripts/rume006/generate-manifest.mjs": {
-      "bytes": 9104,
-      "sha256": "85b8f16d72db6db71bc31b91f5a76686714c125d76ca966c85970c382c4609d5"
+      "bytes": 9555,
+      "sha256": "bd878983e99470997b4e03dc970ea14b40567aebb46fc1cd5f1f34ba03940aea"
     },
     "scripts/rume006/verify-manifest.mjs": {
-      "bytes": 9653,
-      "sha256": "9cbd46ef58100631bf853b99145412a0ce72cd222ca41a4de92d3f0c596495d5"
+      "bytes": 9829,
+      "sha256": "ea485bef53551e1c04492599379e8a560ea7fb4d21fc4031dd282577cebcaf75"
     },
     "scripts/rume006/verify-manager-chain.mjs": {
       "bytes": 3731,

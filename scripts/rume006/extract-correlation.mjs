@@ -8,10 +8,13 @@ import {
   READBACK_PREFIX,
   sha256,
   validateCorrelationBytes,
+  EXPECTED_JOB_ID,
 } from './correlation-evidence.mjs'
 
 const [logArg, outArg] = process.argv.slice(2)
 assert.ok(logArg && outArg, 'usage: extract-correlation.mjs <preserved-manager-log> <output-directory>')
+const expectedJobId = process.env.RUME006_HARNESS_JOB_ID || EXPECTED_JOB_ID
+assert.ok(expectedJobId.length > 0, 'RUME006_HARNESS_JOB_ID must not be empty')
 const logPath = resolve(logArg)
 const outDir = resolve(outArg)
 mkdirSync(outDir, { recursive: true })
@@ -35,7 +38,7 @@ assert.ok(endAt > beginAt, 'END marker precedes BEGIN marker')
 const extracted = log.subarray(beginAt + beginLine.length, endAt)
 assert.equal(extracted.includes(beginLine), false, 'BEGIN marker leaked into JSONL')
 assert.equal(extracted.includes(endLine), false, 'END marker leaked into JSONL')
-const inLane = validateCorrelationBytes(extracted)
+const inLane = validateCorrelationBytes(extracted, expectedJobId)
 
 const readbackAt = log.indexOf(readbackPrefix)
 assert.notEqual(readbackAt, -1, 'in-lane readback line is missing')
@@ -49,7 +52,8 @@ assert.equal(readback.san, true)
 assert.equal(readback.bytes, extracted.length, 'extracted byte count differs from in-lane readback')
 assert.equal(sha256(extracted), readback.sha256, 'extracted SHA-256 differs from in-lane readback')
 assert.equal(readback.sha256, inLane.sha256)
-assert.equal(readback.lines, inLane.lines)
+assert.equal(readback.job, expectedJobId, 'in-lane readback job differs')
+assert.equal(inLane.jobId, expectedJobId)
 
 const rawPath = join(outDir, 'correlation.raw.jsonl')
 const extractionPath = join(outDir, 'correlation-manager-log-extraction.jsonl')

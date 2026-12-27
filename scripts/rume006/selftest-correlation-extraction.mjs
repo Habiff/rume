@@ -12,6 +12,8 @@ const outDir = resolve(process.argv[2] || 'correlation-extraction-selftest')
 mkdirSync(outDir, { recursive: true })
 const here = fileURLToPath(new URL('.', import.meta.url))
 const extractor = join(here, 'extract-correlation.mjs')
+const runId = process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001'
+assert.ok(runId.length > 0, 'RUME006_HARNESS_JOB_ID must not be empty')
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex')
@@ -21,7 +23,7 @@ function sha256(value) {
 // formatting and offline extraction only; it is not AWS runtime evidence.
 const rows = [
   {
-    jobId: 'synthetic-rume006-job-0001',
+    jobId: runId,
     questionNonce: 'r6-14-question-nonce',
     resultNonce: null,
     questionId: '11111111-1111-4111-8111-111111111111',
@@ -33,7 +35,7 @@ const rows = [
     observedAt: '2026-12-27T07:00:00.000Z',
   },
   {
-    jobId: 'synthetic-rume006-job-0001',
+    jobId: runId,
     questionNonce: 'r6-10-question-nonce',
     resultNonce: 'r6-15-result-nonce',
     questionId: '44444444-4444-4444-8444-444444444444',
@@ -51,7 +53,7 @@ const readback = {
   v: 1,
   ok: true,
   san: true,
-  job: 'synthetic-rume006-job-0001',
+  job: runId,
   bytes: raw.length,
   sha256: rawSha,
   lines: 2,
@@ -107,6 +109,7 @@ await execFileAsync(command[0], command.slice(1), {
   encoding: 'utf8',
   timeout: 10_000,
   windowsHide: true,
+  env: { ...process.env, RUME006_HARNESS_JOB_ID: runId },
 })
 const receiptPath = join(extractionDir, 'correlation-extraction-receipt.json')
 const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'))
@@ -136,6 +139,7 @@ async function expectFailure(name, mutate) {
       encoding: 'utf8',
       timeout: 10_000,
       windowsHide: true,
+      env: { ...process.env, RUME006_HARNESS_JOB_ID: runId },
     })
   } catch (error) {
     rejection = error

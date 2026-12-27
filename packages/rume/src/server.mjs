@@ -272,6 +272,7 @@ export async function startRumeServer(options = {}) {
     isWakeable: (name) => !!waker?.isWakeable(name),
     resolveWakeMode: (name) => (store ? wakeModeFor(wakeConfigSnapshot(), name) : null),
     onThreadResolved: (threadId) => waker?.cancelThread?.(threadId),
+    onTasksChanged: (tasks) => waker?.onTasks?.(tasks),
   })
   if (options.wake !== false) {
     waker = createWaker({
@@ -286,6 +287,7 @@ export async function startRumeServer(options = {}) {
       backendImpl: options.backendImpl,
     })
     store.onDeliveries = (deliveries) => waker.onDeliveries(deliveries)
+    store.onTasksChanged = (tasks) => waker.onTasks(tasks)
   }
   store.resolveWakeMode = (name) => {
     const agent = store.data.agents[name]
@@ -693,7 +695,15 @@ export async function startRumeServer(options = {}) {
         if (method !== 'POST') return methodNotAllowed('POST')
         const body = await readJsonBody(req)
         try {
-          return sendJson(res, 200, taskRequest(store, agentKeys, options.taskScopes || {}, role, boundAgent, body))
+          return sendJson(res, 200, taskRequest(
+            store,
+            agentKeys,
+            options.taskScopes || {},
+            role,
+            boundAgent,
+            body,
+            { isTaskWakeable: (name) => !!waker?.isTaskWakeable(name) },
+          ))
         } catch (error) {
           if (error.status && error.code) throw new RumeError(error.message, error.status, error.code)
           throw error

@@ -314,6 +314,7 @@ export class RumeStore {
     isWakeable = () => false,
     resolveWakeMode = () => null,
     onThreadResolved = () => {},
+    onTasksChanged = () => {},
   } = {}) {
     if (!file || typeof file !== 'string') throw new Error('RumeStore needs a data file path.')
     this.file = file
@@ -327,6 +328,7 @@ export class RumeStore {
     this.isWakeable = isWakeable
     this.resolveWakeMode = resolveWakeMode
     this.onThreadResolved = onThreadResolved
+    this.onTasksChanged = onTasksChanged
     this.seq = 0
     this.waiters = new Map()
     this.data = this.load()
@@ -462,7 +464,13 @@ export class RumeStore {
     if (Array.isArray(raw.wakeEvents)) {
       for (const entry of raw.wakeEvents) {
         if (entry && Number.isFinite(entry.at) && typeof entry.agent === 'string') {
-          data.wakeEvents.push({ at: entry.at, agent: entry.agent })
+          data.wakeEvents.push({
+            at: entry.at,
+            agent: entry.agent,
+            ...(typeof entry.taskId === 'string' && entry.taskId ? { taskId: entry.taskId } : {}),
+            ...(typeof entry.correlationId === 'string' && entry.correlationId ? { correlationId: entry.correlationId } : {}),
+            ...(typeof entry.attemptId === 'string' && entry.attemptId ? { attemptId: entry.attemptId } : {}),
+          })
         }
       }
       data.wakeEvents.sort((a, b) => a.at - b.at)
@@ -777,11 +785,17 @@ export class RumeStore {
    * these back so the wake-rate window survives a restart. Events are kept for
    * 31 days and bounded so the data file cannot grow without limit.
    */
-  recordWakeEvent(name, at = this.now()) {
+  recordWakeEvent(name, at = this.now(), meta = {}) {
     const agent = typeof name === 'string' ? name.trim().toLowerCase() : ''
     if (!agent) return null
     const atMs = Number.isFinite(Number(at)) ? Math.trunc(Number(at)) : this.now()
-    const event = { at: atMs, agent }
+    const event = {
+      at: atMs,
+      agent,
+      ...(typeof meta.taskId === 'string' && meta.taskId ? { taskId: meta.taskId } : {}),
+      ...(typeof meta.correlationId === 'string' && meta.correlationId ? { correlationId: meta.correlationId } : {}),
+      ...(typeof meta.attemptId === 'string' && meta.attemptId ? { attemptId: meta.attemptId } : {}),
+    }
     if (!Array.isArray(this.data.wakeEvents)) this.data.wakeEvents = []
     this.data.wakeEvents.push(event)
     const cutoff = this.now() - 31 * 24 * 60 * 60 * 1000
@@ -1494,8 +1508,16 @@ export class RumeStore {
 
   createTask(input = {}, { sender = '', role = 'agent' } = {}) {
     const result = createTaskRecord(this.data, input, { now: this.now(), sender, role })
-    if (!result.duplicate) this.touch()
+    if (!result.duplicate) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
+  }
+
+  notifyTasks(tasks) {
+    if (!Array.isArray(tasks) || !tasks.length) return
+    try { this.onTasksChanged?.(tasks) } catch {}
   }
 
   listTasks(options = {}) {
@@ -1516,68 +1538,106 @@ export class RumeStore {
 
   takeTasks(options = {}) {
     this.reconcileTasks()
+    const before = new Map(this.data.tasks.map(task => [task.id, { state: task.state, attemptId: task.attemptId, deliveryId: task.deliveryId }]))
     const result = takeTaskRecords(this.data, { ...options, now: this.now() })
-    if (result.tasks.some(t => t.state === 'delivered') && JSON.stringify(this.data) !== this.committed) this.touch()
+    const changed = result.tasks.filter(task => {
+      const prior = before.get(task.id)
+      return !prior || prior.state !== task.state || prior.attemptId !== task.attemptId || prior.deliveryId !== task.deliveryId
+    })
+    if (changed.length) {
+      this.touch()
+      this.notifyTasks(result.tasks)
+    }
     return result
   }
 
   acknowledgeTask(id, options = {}) {
     const result = transitionAcknowledgeTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   startTask(id, options = {}) {
     const result = transitionStartTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   completeTask(id, options = {}) {
     const result = transitionCompleteTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   failTask(id, options = {}) {
     const result = transitionFailTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   cancelTask(id, options = {}) {
     const result = transitionCancelTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   retryTask(id, options = {}) {
     const result = transitionRetryTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   approveTask(id, options = {}) {
     const result = transitionApproveTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   denyTask(id, options = {}) {
     const result = transitionDenyTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   markTaskUnknown(id, options = {}) {
     const result = transitionMarkTaskUnknown(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
   expireTask(id, options = {}) {
     const result = transitionExpireTask(this.data, id, { ...options, now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks([result.task])
+    }
     return result
   }
 
@@ -1587,7 +1647,10 @@ export class RumeStore {
 
   reconcileTasks() {
     const result = reconcileTaskRecords(this.data, { now: this.now() })
-    if (result.changed) this.touch()
+    if (result.changed) {
+      this.touch()
+      this.notifyTasks(this.data.tasks)
+    }
     return result
   }
 

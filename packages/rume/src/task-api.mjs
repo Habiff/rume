@@ -1,20 +1,30 @@
 import { RumeError } from './store.mjs'
 
 // This boundary never forwards authority, time, retry limits or actor from input.
-export function taskRequest(store, keys, grants, role, actor, body) {
+export function taskRequest(store, keys, grants, role, actor, body, { isTaskWakeable = () => false } = {}) {
   const { action, id, attemptId, correlationId, fingerprint } = body
   const owner = role === 'owner'
   if (!owner && !actor) throw new RumeError('A per-agent key is required.', 403, 'bound-key-required')
   const access = { actor: owner ? 'owner' : actor, role }
-  const scopes = name => keys.has(name) ? ['receipt.sum', 'review'].filter(scope => {
-    const allowed = Object.hasOwn(grants, name) ? grants[name] : ['receipt.sum']
-    return Array.isArray(allowed) && allowed.includes(scope)
+  const active = name => keys.has(name)
+  const scopes = name => active(name) ? ['receipt.sum', 'review'].filter(scope => {
+    const allowedScopes = Object.hasOwn(grants, name) ? grants[name] : ['receipt.sum']
+    return Array.isArray(allowedScopes) && allowedScopes.includes(scope)
   }) : []
   const allowed = task => task.capabilityScope.every(scope => scopes(task.recipient).includes(scope) &&
     (task.sender === 'owner' || scopes(task.sender).includes(scope)))
   const paused = store.data.settings.paused
   if (action === 'capabilities') {
-    return { paused, agents: [...keys.keys()].map(name => ({ name, scopes: scopes(name), transport: 'poll' })) }
+    return {
+      paused,
+      agents: [...keys.keys()].filter(active).map(name => ({
+        name,
+        scopes: scopes(name),
+        transport: isTaskWakeable(name) ? 'event' : 'poll',
+        taskTransport: isTaskWakeable(name) ? 'event' : 'poll',
+        wakeable: !!isTaskWakeable(name),
+      })),
+    }
   }
   if (paused && ['create', 'take', 'ack', 'start', 'retry', 'approve'].includes(action)) {
     throw new RumeError('Delivery paused.', 409, 'paused')
@@ -25,10 +35,21 @@ export function taskRequest(store, keys, grants, role, actor, body) {
   if (action === 'list') return store.listTasks({ ...access, visible, limit: body.limit, state: body.state })
   if (action === 'create') {
     const recipient = body.to
-    if (!keys.has(recipient) || !Array.isArray(body.capabilityScope) || !allowed({ sender: access.actor, recipient, capabilityScope: body.capabilityScope })) {
+    if (!keys.has(recipient) || store.data.agents?.[recipient]?.archived ||
+        !Array.isArray(body.capabilityScope) || !allowed({ sender: access.actor, recipient, capabilityScope: body.capabilityScope })) {
       throw new RumeError('Unknown target or unauthorized scope.', 403, 'scope-forbidden')
     }
-    return store.createTask(body, { sender: actor, role })
+    const result = store.createTask(body, { sender: actor, role })
+    const wakeable = !result.duplicate && !!isTaskWakeable(recipient)
+    return {
+      ...result,
+      wake: {
+        wakeable,
+        transport: wakeable ? 'event' : 'poll',
+        reason: wakeable ? null : 'NOT_WAKEABLE',
+        fallback: wakeable ? null : 'live-inbox',
+      },
+    }
   }
   if (!owner && action === 'take') return store.takeTasks({ recipient: actor, limit: body.limit, allowed })
   const task = store.taskById(id)

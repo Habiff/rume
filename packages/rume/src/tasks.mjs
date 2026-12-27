@@ -93,6 +93,8 @@ function publicTask(task) {
     lateResult: task.lateResult ? clone(task.lateResult) : null,
     approvalRequired: !!task.approvalRequired,
     approval: task.approval ? clone(task.approval) : { state: 'not-required', fingerprint: null, approvedAt: null, approvedBy: null },
+    wakeAttempts: Number.isFinite(Number(task.wakeAttempts)) ? Math.max(0, Math.trunc(Number(task.wakeAttempts))) : 0,
+    lastWakeAttemptAt: task.lastWakeAttemptAt || null,
     deliveredAt: task.deliveredAt,
     acknowledgedAt: task.acknowledgedAt,
     startedAt: task.startedAt,
@@ -108,6 +110,18 @@ function publicTask(task) {
   }
 }
 
+function taskRequestCorrelation({ correlationId = '', id = '', idempotencyKey = '' }) {
+  return correlationId || id || (idempotencyKey ? `idem:${idempotencyKey}` : '')
+}
+
+function taskRequestFingerprint({ sender, recipient, capabilityScope, payload, correlationId, ttlMs, approvalRequired, id, idempotencyKey }) {
+  return taskFingerprint({
+    sender, recipient, capabilityScope, payload,
+    correlationId: taskRequestCorrelation({ correlationId, id, idempotencyKey }),
+    ttlMs, approvalRequired, id, idempotencyKey,
+  })
+}
+
 function envelope({ id, sender, recipient, capabilityScope, payload, correlationId, expiresAt, attemptId, approvalRequired }) {
   return taskFingerprint({ id, sender, recipient, capabilityScope, payload, correlationId, expiresAt, attemptId, approvalRequired })
 }
@@ -118,8 +132,8 @@ function approved(task) {
 
 function validObject(value) {
   if (value === null) return true
-  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0 &&
-    Buffer.byteLength(JSON.stringify(value)) <= MAX_TASK_PAYLOAD
+  if (typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.keys(value).length > 0 && Buffer.byteLength(JSON.stringify(value)) <= MAX_TASK_PAYLOAD
 }
 
 export function normalizeTask(raw) {
@@ -148,20 +162,35 @@ export function normalizeTask(raw) {
       text(raw.approval.approvedBy) !== (raw.approval.approvedBy || null)) return null
   if ((raw.state === 'completed' && (raw.result === null || !validObject(raw.result))) ||
       (raw.state === 'failed' && (raw.failure === null || !validObject(raw.failure))) ||
-      !validObject(raw.result) || !validObject(raw.failure) || !validObject(raw.lateResult?.result) ||
-      !validObject(raw.lateResult?.failure) || !validObject(raw.lateResult)) return null
-  const index = TASK_STATES.indexOf(raw.state)
+      !validObject(raw.result) || !validObject(raw.failure)) return null
+  const late = raw.lateResult ?? null
+  if (late !== null && (!validObject(late) || !validObject(late.result))) return null
+  if (late && late.failure !== undefined && !validObject(late.failure)) return null
   const eventTimes = ['deliveredAt', 'acknowledgedAt', 'startedAt', 'completedAt', 'failedAt', 'cancelledAt', 'expiredAt', 'unknownAt']
   const normalized = { ...raw, payload, capabilityScope }
   for (const field of eventTimes) {
     if (at(raw[field]) !== (raw[field] || null)) return null
     normalized[field] = at(raw[field])
   }
+  // State order is not a delivery pipeline: queued work may be cancelled or
+  // expire before transport, and acknowledged work may fail before it starts.
+  // Preserve only the checkpoints each transition actually requires.
+  const requiredByState = {
+    queued: [],
+    delivered: ['deliveredAt'],
+    acknowledged: ['deliveredAt', 'acknowledgedAt'],
+    running: ['deliveredAt', 'acknowledgedAt', 'startedAt'],
+    completed: ['deliveredAt', 'acknowledgedAt', 'startedAt', 'completedAt'],
+    failed: ['deliveredAt', 'acknowledgedAt', 'failedAt'],
+    cancelled: ['cancelledAt'],
+    expired: ['expiredAt'],
+    unknown: ['deliveredAt', 'acknowledgedAt', 'unknownAt'],
+  }
+  for (const field of requiredByState[raw.state]) {
+    if (!raw[field]) return null
+  }
   if (raw.state === 'completed' && !raw.completedAt) return null
   if (raw.state === 'failed' && !raw.failedAt) return null
-  if (index >= 1 && !raw.deliveredAt) return null
-  if (index >= 2 && !raw.acknowledgedAt) return null
-  if (index >= 3 && !raw.startedAt) return null
   if (!Array.isArray(raw.timeline) || !raw.timeline.length || raw.timeline.length > 100) return null
   const timeline = raw.timeline.map(entry => {
     if (!entry || !TASK_STATES.includes(entry.state) || !at(entry.at) ||
@@ -181,7 +210,7 @@ export function normalizeTask(raw) {
       !timeline.some(e => e.state === raw.state && e.attemptId === raw.attemptId)) return null
   if (raw.approvalRequired && raw.approval.state === 'approved' &&
       !timeline.some(e => e.actor === 'owner' && e.attemptId === raw.attemptId && e.at === raw.approval.approvedAt)) return null
-  if (raw.approval.fingerprint !== envelope(normalized) || raw.fingerprint !== taskFingerprint({
+  if (raw.approval.fingerprint !== envelope(normalized) || raw.fingerprint !== taskRequestFingerprint({
     sender: raw.sender, recipient: raw.recipient, capabilityScope, payload,
     correlationId: raw.correlationId, ttlMs: Date.parse(raw.expiresAt) - Date.parse(raw.createdAt),
     approvalRequired: raw.approvalRequired, id: raw.id, idempotencyKey: raw.idempotencyKey,
@@ -197,6 +226,8 @@ export function normalizeTask(raw) {
     })
     if (attempts.some(entry => !entry)) return null
   }
+  const wakeAttempts = raw.wakeAttempts === undefined ? 0 : raw.wakeAttempts
+  if (!Number.isSafeInteger(wakeAttempts) || wakeAttempts < 0) return null
   return {
     ...normalized,
     correlationId: raw.correlationId,
@@ -211,11 +242,13 @@ export function normalizeTask(raw) {
       approvedBy: text(raw.approval.approvedBy),
     },
     resultMessageId: text(raw.resultMessageId),
-    lateResult: validObject(raw.lateResult) && raw.lateResult ? clone(raw.lateResult) : null,
+    lateResult: late ? clone(late) : null,
     result: validObject(raw.result) && raw.result ? clone(raw.result) : null,
     failure: validObject(raw.failure) && raw.failure ? clone(raw.failure) : null,
     attempts,
     timeline,
+    wakeAttempts,
+    lastWakeAttemptAt: at(raw.lastWakeAttemptAt),
   }
 }
 
@@ -294,7 +327,11 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       }
     }
     const approvalRequired = capabilityScope[0] !== 'receipt.sum' || !!(input.approvalRequired || input.requiresApproval)
-    const fingerprint = taskFingerprint({ sender: from, recipient, capabilityScope, payload, correlationId, ttlMs, approvalRequired, explicitId, idempotencyKey })
+    const requestCorrelationId = taskRequestCorrelation({ correlationId, id: explicitId, idempotencyKey })
+    const fingerprint = taskRequestFingerprint({
+      sender: from, recipient, capabilityScope, payload, correlationId, ttlMs,
+      approvalRequired, id: explicitId, idempotencyKey,
+    })
     if (idempotencyKey) {
       const existing = data.tasks.find((task) => task.sender === from && task.idempotencyKey === idempotencyKey)
       if (existing) {
@@ -317,7 +354,7 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       payload,
       createdAt: at,
       expiresAt: ttlMs > 0 ? new Date(now + ttlMs).toISOString() : null,
-      correlationId: correlationId || explicitId || '',
+      correlationId: requestCorrelationId,
       state: 'queued',
       attempt: 0,
       attemptId: randomUUID(),
@@ -329,6 +366,8 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       approval: approvalRequired
         ? { state: 'pending', fingerprint: null, approvedAt: null, approvedBy: null }
         : { state: 'not-required', fingerprint: null, approvedAt: null, approvedBy: null },
+      wakeAttempts: 0,
+      lastWakeAttemptAt: null,
       deliveredAt: null,
       acknowledgedAt: null,
       startedAt: null,
@@ -562,6 +601,8 @@ export function retryTask(data, id, { actor, role = 'agent', now = Date.now(), a
   task.acknowledgedAt = null
   task.startedAt = null
   task.unknownAt = null
+  task.wakeAttempts = 0
+  task.lastWakeAttemptAt = null
   task.approval = { state: task.approvalRequired ? 'pending' : 'not-required', fingerprint: envelope(task), approvedAt: null, approvedBy: null }
   transition(task, 'queued', actor || 'owner', new Date(now).toISOString(), 'retry attempt ' + task.attempt)
   return { task: publicTask(task), changed: true }

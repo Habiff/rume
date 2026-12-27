@@ -147,6 +147,7 @@ const TOOL_DEFINITIONS = [
         ttlMs: { type: 'integer' }, approvalRequired: { type: 'boolean' }, limit: { type: 'integer' }, state: { type: 'string' },
       },
     },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: 'rume_whoami',

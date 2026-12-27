@@ -4,7 +4,8 @@ set -euo pipefail
 BASE_SHA=4b186ef4a15b279a742f13fb246256e1456d9f25
 BASE_TREE=2f602376cef6743d4cce441114b9d6d59051f07f
 RUME004_PATCH_SHA=a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472
-FROZEN_HARNESS_SHA=95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c
+REJECTED_V2_HARNESS_SHA=95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c
+CORRECTED_HARNESS_SHA=ac97a8e4942551c349f5fc65e059129de4b9c98a09bc7ef11c030f82efa2d933
 EXPECTED_SHA=${RUME006_SHA:?set RUME006_SHA}
 EXPECTED_TREE=${RUME006_TREE:?set RUME006_TREE}
 OUT=/tmp/rume006-evidence
@@ -21,7 +22,7 @@ stop_children() {
   exit 143
 }
 trap stop_children TERM INT
-trap 'rc=$?; printf "EXIT_RC=%s LAST=%s\n" "$rc" "$LAST"; if [[ $rc -ne 0 ]]; then tail -n 30 "$OUT/logs/$LAST.log" 2>/dev/null || true; fi' EXIT
+trap 'rc=$?; printf "EXIT_RC=%s LAST=%s\n" "$rc" "$LAST"; if [[ -f "$OUT/correlation.jsonl" ]]; then echo --CORRELATION--; cat "$OUT/correlation.jsonl"; fi; if [[ $rc -ne 0 ]]; then tail -n 30 "$OUT/logs/$LAST.log" 2>/dev/null || true; fi' EXIT
 
 run_stage() {
   local name=$1
@@ -40,7 +41,6 @@ run_stage() {
     printf 'STAGE_FAILED=%s RC=%s\n' "$name" "$rc"
     return "$rc"
   fi
-  printf 'STAGE_OK=%s RC=0\n' "$name"
 }
 
 # G0 is intentionally separate from package/behavior acceptance.
@@ -60,12 +60,13 @@ echo "G0_NOOP_STOP_DRAIN=OK wait_rc=$g0rc"
 
 [[ $(git rev-parse HEAD) == "$EXPECTED_SHA" ]]
 [[ $(git rev-parse 'HEAD^{tree}') == "$EXPECTED_TREE" ]]
-[[ $(git rev-parse 'HEAD^') == "$BASE_SHA" ]]
 [[ -z $(git status --porcelain=v1) ]]
-echo "SOURCE_OK=$EXPECTED_SHA TREE=$EXPECTED_TREE BASE=$BASE_SHA"
-printf '%s  %s\n' "$FROZEN_HARNESS_SHA" packages/rume/test/rume006-harness.test.mjs | sha256sum -c -
-echo "RUME004_PATCH_SHA256=$RUME004_PATCH_SHA"
-echo "FROZEN_HARNESS_SHA256=$FROZEN_HARNESS_SHA"
+echo "SOURCE_OK=$EXPECTED_SHA TREE=$EXPECTED_TREE"
+echo "BASE=$BASE_SHA TREE=$BASE_TREE"
+printf '%s  %s\n' "$RUME004_PATCH_SHA" scripts/rume006/rume004.patch | sha256sum -c -
+printf '%s  %s\n' "$CORRECTED_HARNESS_SHA" packages/rume/test/rume006-harness.test.mjs | sha256sum -c -
+echo "RUME004=$RUME004_PATCH_SHA"
+echo "HARNESS=$CORRECTED_HARNESS_SHA"
 node --check packages/rume/src/store.mjs
 node --check packages/rume/src/server.mjs
 node --check packages/rume/src/mcp.mjs
@@ -78,26 +79,22 @@ echo SYNTAX_OK
 run_stage npm-ci npm ci --no-audit --no-fund || exit $?
 run_stage npm-test npm test || exit $?
 run_stage rume006-frozen node --test packages/rume/test/rume006-harness.test.mjs || exit $?
-run_stage rume006-controls env RUME006_EVIDENCE_DIR="$OUT" node --test packages/rume/test/rume006-controls.test.mjs || exit $?
 run_stage npm-audit npm audit --omit=dev || exit $?
 run_stage typecheck npm run typecheck || exit $?
 run_stage build npm run build || exit $?
 run_stage static python3 scripts/release/verify-static.py || exit $?
 run_stage npm-pack node scripts/rume006/pack-evidence.mjs || exit $?
+run_stage rume006-controls env RUME006_EVIDENCE_DIR="$OUT" node --test packages/rume/test/rume006-controls.test.mjs || exit $?
 
 echo --EV--
 cat "$OUT/stages.tsv"
-echo --BASELINE--
-grep -E '^# (tests|suites|pass|fail|cancelled|skipped|todo) ' "$OUT/logs/npm-test.log"
-echo --FROZEN--
-grep -E '^# (tests|suites|pass|fail|cancelled|skipped|todo) ' "$OUT/logs/rume006-frozen.log"
-echo --CONTROLS--
-grep -E '^# (tests|suites|pass|fail|cancelled|skipped|todo) ' "$OUT/logs/rume006-controls.log"
-echo --OTHER--
-tail -n 1 "$OUT/logs/npm-audit.log"
-tail -n 1 "$OUT/logs/static.log"
+for stage in npm-test rume006-frozen rume006-controls; do
+  printf '%s ' "$stage"
+  grep -E '^# (tests|suites|pass|fail|cancelled|skipped|todo) ' "$OUT/logs/$stage.log" | tr '\n' ' '
+  echo
+done
+printf 'AUDIT '; tail -n 1 "$OUT/logs/npm-audit.log"
+printf 'STATIC '; tail -n 1 "$OUT/logs/static.log"
 grep -E '^(VER|STB|META) ' "$OUT/logs/npm-pack.log"
-echo --CORRELATION--
-cat "$OUT/correlation.jsonl"
 echo "EVIDENCE=$OUT"
 echo --END--

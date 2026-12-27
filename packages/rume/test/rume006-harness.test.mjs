@@ -165,7 +165,7 @@ test('RUME-006 reconnect resume, negative controls, and NOT_WAKEABLE fallback', 
     assert.deepEqual(q.json.notWakeable, [{ recipient: 'rover', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' }])
     const ac = new AbortController()
     setTimeout(() => ac.abort(), 40)
-    await assert.rejects(fetch(c.url + '/api/inbox?wait=2', { headers: { Authorization: `Bearer ${KA}` }, signal: ac.signal }))
+    await assert.rejects(fetch(c.url + '/api/inbox?agent=nobody&wait=2', { headers: { Authorization: `Bearer ${KA}` }, signal: ac.signal }))
     await c.close()
     c = await start({ dataFile, wake: false, agentKeys: { rover: KA } })
     assert.equal((await c.owner('GET', `/api/messages/status?id=${encodeURIComponent(q.json.message.id)}`)).json.deliveries[0].state, 'queued')

@@ -180,11 +180,11 @@ function createStub() {
       }
       const agent = state.agents.get(name)
       if (!agent) {
-        unknown.push(name)
+        if (!unknown.includes(name)) unknown.push(name)
         continue
       }
       if (agent.archived) {
-        archived.push(name)
+        if (!archived.includes(name)) archived.push(name)
         continue
       }
       if (name !== from) recipients.add(name)

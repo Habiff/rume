@@ -934,12 +934,15 @@ export class RumeStore {
       seenRecipients.add(name)
       recipients.push(name)
     }
-    const allTargets = [
+    const targetFlags = new Map()
+    for (const [name, isExplicit] of [
       ...explicitTo.map((n) => [n, true]),
       ...inferredTo.map((n) => [n, false]),
       ...mentions.map((n) => [n, false]),
-    ]
-    for (const [name, isExplicit] of allTargets) {
+    ]) {
+      targetFlags.set(name, targetFlags.get(name) || isExplicit)
+    }
+    for (const [name, isExplicit] of targetFlags) {
       if (name === 'owner') continue
       if (name === 'team') {
         for (const agent of Object.values(this.data.agents)) {

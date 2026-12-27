@@ -120,12 +120,14 @@ const manifest = {
   sourceIdentity: {
     shallowCloneSafe: true,
     executableParentLookup: false,
-    phases: ['pre-install', 'post-install', 'offline'],
+    phases: ['pre-install', 'post-install', 'offline', 'ancestry'],
     exactHeadTreeCleanAndPackageLock: true,
     final5SourceDeltaPresent: true,
     final5PreservedBlobs: true,
     controlledMergeDeltas: true,
     consolidatedMergeAncestor: '17646e67a5047b0008acbd1e58576faba61aba5c',
+    portableOffline: 'exact HEAD/tree/manifest/blob hashes; no historical object reads',
+    optionalFullHistoryPhase: 'ancestry',
   },
   correlationContract: {
     beginMarker: 'RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C',

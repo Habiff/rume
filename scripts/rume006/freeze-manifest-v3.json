@@ -102,13 +102,16 @@
     "phases": [
       "pre-install",
       "post-install",
-      "offline"
+      "offline",
+      "ancestry"
     ],
     "exactHeadTreeCleanAndPackageLock": true,
     "final5SourceDeltaPresent": true,
     "final5PreservedBlobs": true,
     "controlledMergeDeltas": true,
-    "consolidatedMergeAncestor": "17646e67a5047b0008acbd1e58576faba61aba5c"
+    "consolidatedMergeAncestor": "17646e67a5047b0008acbd1e58576faba61aba5c",
+    "portableOffline": "exact HEAD/tree/manifest/blob hashes; no historical object reads",
+    "optionalFullHistoryPhase": "ancestry"
   },
   "correlationContract": {
     "beginMarker": "RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C",
@@ -259,12 +262,12 @@
       "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
     },
     "scripts/rume006/generate-manifest.mjs": {
-      "bytes": 7795,
-      "sha256": "8b4e51fdc1a1b5d3dd4fafccfaea15b76bfdd35089da993f36a7263f7329faef"
+      "bytes": 7938,
+      "sha256": "2e7677e70e157787e19f0d0da4fc7daaa06c5e1e92e49cb98f70cbcca0828812"
     },
     "scripts/rume006/verify-manifest.mjs": {
-      "bytes": 7987,
-      "sha256": "0fbff307046291625d50c609ef65c0ac80b35caf2a11abef1a215b687bfa1c84"
+      "bytes": 8197,
+      "sha256": "7f40f6333a3071455146b5f7f3fd2585039bca61e4d3f2d26ce6173abf2cd221"
     },
     "scripts/rume006/verify-manager-chain.mjs": {
       "bytes": 3731,

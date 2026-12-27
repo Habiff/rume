@@ -40,11 +40,11 @@ const git = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 assert.equal(git(['rev-parse', 'HEAD']), expectedSha, 'HEAD differs from exact successor')
 assert.equal(git(['rev-parse', 'HEAD^{tree}']), expectedTree, 'tree differs from exact successor')
 assert.equal(git(['status', '--porcelain=v1']), '', 'working tree is not clean')
-if (phase === 'offline') {
+if (phase === 'ancestry') {
   const merge = manifest.consolidatedMerge?.commit
   assert.match(merge || '', /^[0-9a-f]{40}$/, 'consolidated merge commit is missing')
   const parents = git(['show', '-s', '--format=%P', merge]).split(/\s+/).filter(Boolean)
-  assert.equal(parents.length, 2, 'offline verification expects the consolidated merge commit')
+  assert.equal(parents.length, 2, 'ancestry verification expects the consolidated merge commit')
   assert.deepEqual(parents, [
     manifest.consolidatedMerge.firstParent,
     manifest.consolidatedMerge.secondParent,
@@ -56,7 +56,7 @@ if (phase === 'offline') {
   assert.equal(git(['merge-base', parents[1], 'HEAD']), parents[1], 'helper parent is not an ancestor of this merge')
   assert.equal(git(['rev-parse', `${manifest.sourceBase.commit}^{tree}`]), manifest.sourceBase.tree)
 } else {
-  assert.equal(['pre-install', 'post-install'].includes(phase), true, 'runtime phase must be pre-install or post-install')
+  assert.equal(['pre-install', 'post-install', 'offline'].includes(phase), true, 'phase must be pre-install, post-install, offline, or ancestry')
 }
 
 const required = [
@@ -105,6 +105,8 @@ assert.equal(manifest.files['scripts/rume006/rume004.patch'].sha256, 'a10e8777d1
 assert.equal(manifest.sourceIdentity?.final5SourceDeltaPresent, true)
 assert.equal(manifest.sourceIdentity?.final5PreservedBlobs, true)
 assert.equal(manifest.sourceIdentity?.controlledMergeDeltas, true)
+assert.equal(manifest.sourceIdentity?.consolidatedMergeAncestor, '17646e67a5047b0008acbd1e58576faba61aba5c')
+assert.equal(manifest.sourceIdentity?.optionalFullHistoryPhase, 'ancestry')
 for (const [file, expected] of Object.entries(manifest.parent.preservedBlobs || {})) {
   assert.equal(hashes[file], expected, `final5 preserved blob differs: ${file}`)
 }

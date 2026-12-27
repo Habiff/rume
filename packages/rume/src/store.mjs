@@ -1074,6 +1074,17 @@ export class RumeStore {
         if (agentBudget) agentBudget.used += 1
       }
     }
+    const notWakeableSeen = new Set()
+    for (const delivery of deliveries) {
+      if (delivery.state !== 'queued' || notWakeableSeen.has(delivery.recipient)) continue
+      const agent = this.data.agents[delivery.recipient]
+      if (agent && !this.isOnline(agent, nowMs) && !this.isWakeable(delivery.recipient)) {
+        notWakeableSeen.add(delivery.recipient)
+        if (!notWakeable.some((entry) => entry.recipient === delivery.recipient)) {
+          notWakeable.push({ recipient: delivery.recipient, reason: 'NOT_WAKEABLE', fallback: 'live-inbox' })
+        }
+      }
+    }
     this.data.messages.push(message)
     this.data.deliveries.push(...deliveries)
     if (authorRole === 'agent' && !paused) {

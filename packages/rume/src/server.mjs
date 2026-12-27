@@ -30,6 +30,8 @@ import {
   saveConfig,
 } from './config.mjs'
 import {
+  DEFAULT_AGENT_DELIVERY_LIMIT,
+  DEFAULT_AGENT_DELIVERY_WINDOW_MS,
   DEFAULT_ONLINE_WINDOW_MS,
   DEFAULT_PAIR_LIMIT,
   DEFAULT_PAIR_WINDOW_MS,
@@ -178,6 +180,8 @@ function readJsonBody(req) {
  * @param {string} [options.host]      Bind address. Default 127.0.0.1.
  * @param {number} [options.pairLimit]
  * @param {number} [options.pairWindowMs]
+ * @param {number} [options.agentDeliveryLimit]
+ * @param {number} [options.agentDeliveryWindowMs]
  * @param {number} [options.onlineWindowMs]
  * @param {() => number} [options.now]
  * @param {(message: string) => void} [options.logger]
@@ -206,6 +210,8 @@ export async function startRumeServer(options = {}) {
     DEFAULT_PAIR_WINDOW_MS,
     1,
   )
+  const agentDeliveryLimit = envInt(options.agentDeliveryLimit, DEFAULT_AGENT_DELIVERY_LIMIT, 1)
+  const agentDeliveryWindowMs = envInt(options.agentDeliveryWindowMs, DEFAULT_AGENT_DELIVERY_WINDOW_MS, 1)
   const onlineWindowMs = envInt(options.onlineWindowMs, DEFAULT_ONLINE_WINDOW_MS, 1)
   const logger = typeof options.logger === 'function' ? options.logger : () => {}
   const startedAt = new Date().toISOString()
@@ -252,6 +258,8 @@ export async function startRumeServer(options = {}) {
     file: dataFile,
     pairLimit,
     pairWindowMs,
+    agentDeliveryLimit,
+    agentDeliveryWindowMs,
     onlineWindowMs,
     now: options.now,
     onChange: () => broadcast(),

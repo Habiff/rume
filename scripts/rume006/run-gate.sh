@@ -29,6 +29,4 @@ printf 'MANAGER_LOG_SHA256 '
 sha256sum "$MANAGER_LOG" | cut -d' ' -f1
 printf 'MANAGER_LOG_BYTES '
 wc -c <"$MANAGER_LOG" | tr -d ' '
-printf 'MANAGER_LOG_SHA256 '
-sha256sum "$MANAGER_LOG" | cut -d' ' -f1
 exit "$extract_rc"

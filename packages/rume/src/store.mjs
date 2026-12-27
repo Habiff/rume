@@ -69,11 +69,15 @@ export function parseMentions(text) {
 }
 
 function normalizeExplicitTo(to) {
-  if (to === undefined || to === null || to === '') return []
+  if (to === undefined || to === null) return []
   if (typeof to !== 'string' && !Array.isArray(to)) {
     throw new RumeError('to must be an agent name or an array of agent names.', 400, 'invalid-to')
   }
   const items = Array.isArray(to) ? to : to.split(/[,\s]+/)
+  if (Array.isArray(to) && to.length > 10) {
+    throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
+  }
+  if (!items.length || (items.length === 1 && items[0] === '')) return []
   const out = []
   const seen = new Set()
   for (const raw of items) {
@@ -81,11 +85,22 @@ function normalizeExplicitTo(to) {
       throw new RumeError('to entries must be strings.', 400, 'invalid-to')
     }
     const name = raw.trim().replace(/^@+/, '').toLowerCase()
-    if (!name || seen.has(name)) continue
+    if (!name) {
+      // A supplied non-empty `to` must never silently become "no address".
+      throw new RumeError('to must contain at least one non-empty agent name.', 400, 'invalid-to')
+    }
+    if (seen.has(name)) continue
     seen.add(name)
     out.push(name)
   }
+  if (out.length > 10) {
+    throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
+  }
   return out
+}
+
+function hasOwnAgent(agents, name) {
+  return Object.prototype.hasOwnProperty.call(agents, name)
 }
 
 export function createEmptyData(nowIso) {
@@ -886,8 +901,10 @@ export class RumeStore {
     }
     for (const name of explicitTo) {
       if (name === 'owner' || name === 'team') continue
+      if (!hasOwnAgent(this.data.agents, name)) {
+        throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
+      }
       const agent = this.data.agents[name]
-      if (!agent) throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
       if (agent.archived) throw new RumeError(`Recipient "${name}" is archived.`, 400, 'archived-recipient')
     }
 
@@ -918,7 +935,7 @@ export class RumeStore {
         }
         continue
       }
-      const agent = this.data.agents[name]
+      const agent = hasOwnAgent(this.data.agents, name) ? this.data.agents[name] : null
       if (!agent) {
         if (isExplicit) throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
         unknown.push(name)

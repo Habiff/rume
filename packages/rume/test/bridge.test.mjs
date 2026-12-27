@@ -898,6 +898,7 @@ test('MCP bridge registers, runs every tool, heartbeats and keeps stdout clean',
     assert.equal(replied.data.replyTo, replyId)
     assert.equal(replied.data.threadId, questionId)
     assert.deepEqual(replied.data.addressed, ['claude-orders'])
+    assert.deepEqual(replied.data.to, [])
     assert.equal(replied.data.text, '@claude-orders Confirmed. I will format 2499 as $24.99.')
     assert.equal(stub.state.messages.find((m) => m.id === replied.data.id).replyTo, replyId)
 

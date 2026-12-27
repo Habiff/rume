@@ -615,12 +615,16 @@ export class RumeBridge {
       }
       if (target) recipients.push(target)
     }
+    // Auto-resolved reply authors must not become an explicit `to` that
+    // rejects the whole reply when that author has since been archived. The
+    // existing mention path records archived names without a delivery and
+    // still stores the reply. An explicit user-supplied `to` remains strict.
+    const explicitReplyTo = normalizeRecipients(args.to).length > 0
     const body = addressText(text, recipients)
     const channel = args.channel ? String(args.channel).trim() : root.channel || this.profile.channel || 'general'
-    const response = await this.client.sendMessage(
-      { text: body, channel, replyTo: messageId, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
-      'agent',
-    )
+    const payload = { text: body, channel, replyTo: messageId, from: this.profile.name }
+    if (explicitReplyTo) payload.to = recipients
+    const response = await this.client.sendMessage(payload, 'agent')
     return {
       ...mapReceipts(response),
       replyTo: messageId,

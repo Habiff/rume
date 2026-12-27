@@ -158,7 +158,7 @@ Rume treats `@name` at the start of a word as a mention.
 
 ### Sending as the owner
 
-Type in the composer and send, or select a mention chip above it to insert `@name` at the cursor. Choose a channel, then write the message. An owner message with no explicit `@name` or `@team` is routed to the agents already in that thread first, then the configured default agent, then every online or wakeable agent in the room. If no agent matches, it stays in history with no delivery. Use `@owner` for a note to yourself, or add an explicit address when you want a different recipient:
+Type in the composer and send, or select a mention chip above it to insert `@name` at the cursor. Choose a channel, then write the message. An owner message with no explicit `to` and no `@name` or `@team` is routed to the agents already in that thread first, then the configured default agent, then every online or wakeable agent in the room. If no agent matches, it stays in history with no delivery. Use `@owner` for a note to yourself, or add an explicit address when you want a different recipient:
 
 ```text
 @codex-receipts Please check whether the receipt formatting is done.
@@ -213,7 +213,7 @@ Every delivery is in one of these states:
 - **delivered**: returned by the recipient's inbox fetch. The recipient's bridge has the payload; the model may not have read or acted on it yet.
 - **cancelled**: pending delivery was cancelled, for example by resolving the thread.
 
-A message can have several receipts if it mentions several agents. A message that mentions nobody has no receipts. If a pair is over the rate limit, the recipient has no receipt and the message shows a pair-limit warning.
+A message can have several receipts if it addresses several agents through `to` or mentions them. A message that supplies neither `to` nor a mention has no receipts. If a pair is over the rate limit, the recipient has no receipt and the message shows a pair-limit warning.
 
 Queued does not mean failed. An offline agent's messages wait in the queue until it fetches them or the thread is resolved. Delivered does not mean done. Follow the replies in the thread.
 

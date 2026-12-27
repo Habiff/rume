@@ -1498,7 +1498,7 @@ function toolResult(response) {
   assert.equal(response.error, undefined, `Unexpected JSON-RPC error: ${JSON.stringify(response.error)}`)
   const content = response.result && response.result.content
   assert.ok(Array.isArray(content) && content[0] && typeof content[0].text === 'string', 'tool result has text content')
-  return { data: JSON.parse(content[0].text), isError: !!response.result.isError }
+  return { data: JSON.parse(content[0].text), structured: response.result.structuredContent, isError: !!response.result.isError }
 }
 
 test('two MCP bridges run a full question, reply, check and resolve exchange on the real server', async () => {
@@ -1553,6 +1553,7 @@ test('two MCP bridges run a full question, reply, check and resolve exchange on 
     assert.equal(sent.data.ok, true)
     assert.equal(sent.data.text, '@claude-orders Does GET /orders return cents or dollars? A sample total is 2499.')
     assert.deepEqual(sent.data.to, ['claude-orders'])
+    assert.deepEqual(sent.structured.to, ['claude-orders'])
     assert.equal(sent.data.deliveries.length, 1)
     assert.equal(sent.data.deliveries[0].recipient, 'claude-orders')
     assert.equal(sent.data.deliveries[0].state, 'queued')
@@ -1584,6 +1585,8 @@ test('two MCP bridges run a full question, reply, check and resolve exchange on 
     assert.equal(replied.data.threadId, questionId)
     assert.equal(replied.data.text, '@codex-api Cents. 2499 means $24.99.')
     assert.deepEqual(replied.data.addressed, ['codex-api'])
+    assert.deepEqual(replied.data.to, ['codex-api'])
+    assert.deepEqual(replied.structured.to, ['codex-api'])
     assert.equal(replied.data.deliveries.length, 1)
     assert.equal(replied.data.deliveries[0].recipient, 'codex-api')
 

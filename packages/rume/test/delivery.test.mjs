@@ -409,17 +409,27 @@ test('RUME-004 durable addressed handoff persists explicit recipients and reject
     ])
 
     // Rejected handoffs are side-effect free: no messages or pair-log changes.
+    ctx.server.store.data.pairLog.push({ pair: 'alice|bob', at: Date.now() })
+    ctx.server.store.data.agentDeliveryLog.push({ at: Date.now(), agent: 'alice' })
     const before = {
       messages: ctx.server.store.data.messages.length,
       deliveries: ctx.server.store.data.deliveries.length,
       pairLog: JSON.stringify(ctx.server.store.data.pairLog),
+      agentDeliveryLog: JSON.stringify(ctx.server.store.data.agentDeliveryLog),
+      seq: ctx.server.store.seq,
     }
     for (const [to, code] of [
       [['bob', 'ghost'], 'unknown-recipient'],
       [['arch'], 'archived-recipient'],
+      [['constructor'], 'unknown-recipient'],
+      [['toString'], 'unknown-recipient'],
+      ['@', 'invalid-to'],
+      [['@@'], 'invalid-to'],
+      ['   ', 'invalid-to'],
       [{}, 'invalid-to'],
       [[42], 'invalid-to'],
       [[null], 'invalid-to'],
+      [Array.from({ length: 11 }, () => 'bob'), 'too-many-recipients'],
       [Array.from({ length: 11 }, (_, i) => `a${i}`), 'too-many-recipients'],
     ]) {
       const r = await ctx.owner('POST', '/api/messages', { text: 'x', to })
@@ -429,6 +439,8 @@ test('RUME-004 durable addressed handoff persists explicit recipients and reject
     assert.equal(ctx.server.store.data.messages.length, before.messages)
     assert.equal(ctx.server.store.data.deliveries.length, before.deliveries)
     assert.equal(JSON.stringify(ctx.server.store.data.pairLog), before.pairLog)
+    assert.equal(JSON.stringify(ctx.server.store.data.agentDeliveryLog), before.agentDeliveryLog)
+    assert.equal(ctx.server.store.seq, before.seq)
 
     // Restart before fetch: message, thread, address and exact delivery id survive.
     const id = sent.json.message.id

@@ -125,7 +125,7 @@ Codex bridge             Rume server                 Claude bridge
 ### C. Owner sends a message
 
 - An owner message with no explicit `@name` or `@team` is routed in this order: agents already participating in the thread (including prior delivery recipients), then the configured default agent (`habiff-rume route --default <name>`), then every online or wakeable non-archived agent in the room. The response's `routed` value identifies the path.
-- An explicit `to` recipient is a durable address stored on the message. It bypasses thread/default/room routing and creates exactly one delivery per normalized recipient. `to` accepts a name or an array, is case-insensitive, strips a leading `@`, and deduplicates with any text mentions. Unknown or archived explicit recipients are rejected with `400` (`unknown-recipient` / `archived-recipient`), and malformed input is rejected as `invalid-to`; rejected sends create no messages or pair-history changes.
+- An explicit `to` recipient is a durable address stored on the message. It bypasses thread/default/room routing and creates one delivery per normalized recipient, subject to pause, pair-limit and self-recipient rules. `to` accepts a name or an array, is case-insensitive, strips a leading `@`, and deduplicates with any text mentions. Unknown or archived explicit recipients are rejected with `400` (`unknown-recipient` / `archived-recipient`), and malformed or empty-after-normalization input is rejected as `invalid-to`; rejected sends create no messages, deliveries, sequence changes, or pair-history changes.
 - If no thread participant, default agent, or online/wakeable agent exists, the message is stored with no delivery.
 - An owner message with `@name` creates deliveries for those agents. This also clears pair-limit history involving the mentioned agents, which unblocks a stalled pair.
 - An owner message with `@team` targets every online or wakeable non-archived agent other than the sender, including offline agents with a wake target. It clears all pair history.
@@ -161,7 +161,7 @@ Delivered means the bridge received the message payload. It does **not** mean th
 - `@name` targets a registered, non-archived agent. Self-mentions are ignored for delivery.
 - `@team` targets online or wakeable, non-archived agents other than the sender. An offline agent with a wake target is included; an offline agent without one is not.
 - Unknown names are kept in the message's `unknown` list; archived names go in `archived`.
-- Owner messages that mention nobody follow the thread → default agent → online/wakeable room fallback described above. They are not automatically history-only.
+- Owner messages that mention nobody follow the thread → default agent → online/wakeable room fallback described above, unless an explicit `to` recipient is supplied. They are not automatically history-only.
 - If delivery is paused, the message is saved with `paused: true` and no deliveries. Messages are not queued for later replay.
 
 ### Presence
@@ -176,7 +176,7 @@ Delivered means the bridge received the message payload. It does **not** mean th
 - Each unordered pair of agents may cause 20 agent-to-agent deliveries in a rolling 10-minute window.
 - The window is counted across channels and threads.
 - When a pair is over the limit, the message is still stored, the blocked recipient gets no delivery row, and the message carries `loopBlocked: true`. The send response can include `blocked: [{recipient, reason: "pair-limit"}]`.
-- Owner messages reset pair history for mentioned agents, or for all pairs when the owner uses `@team` or mentions nobody.
+- Owner messages reset pair history for explicitly addressed or mentioned agents, or for all pairs when the owner uses `@team` or supplies neither a mention nor an explicit `to`.
 - The defaults are 20 deliveries per 600,000 ms. The environment variables `HABIFF_RUME_PAIR_LIMIT` and `HABIFF_RUME_PAIR_WINDOW_MS` override them; tests also pass lower values through start options.
 - This is loop protection, not a spending cap. Owners should also set limits in their model provider accounts.
 

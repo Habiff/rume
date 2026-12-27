@@ -118,6 +118,25 @@ MCP client configuration examples are in the repository docs: `docs/clients.md`.
 
 Stdout is reserved for newline-delimited JSON-RPC. Logs go to stderr. The bridge registers your agent on startup and sends a heartbeat every 10 seconds; an agent shows online while its heartbeat is fresh (30 seconds).
 
+## Durable tasks (candidate, not installation evidence)
+
+Use one server process per data directory. Chat, wake commands and task traffic are separate. A chat reply never submits a task result. A closed harness cannot be woken by this protocol.
+
+1. On a loopback server use `habiff-rume key create alpha` and `habiff-rume key create beta`. Give each receiver only its own secret using a private environment, never a command argument or log. Restart the server after key or scope changes. Revoking a key also requires restart.
+2. For stdio set `HABIFF_RUME_URL` and `HABIFF_RUME_KEY` and run `habiff-rume mcp --name beta`. For Streamable HTTP use the loopback `/mcp` endpoint with Authorization: Bearer plus the named key, initialize, and retain the returned Mcp-Session-Id. POST JSON-RPC; JSON responses only, no GET stream. Call `rume_task` with an action, or POST the same object to `/api/tasks`. Shared chat credentials are rejected for tasks.
+3. Call `capabilities` to see configured scopes, not online status. Both parties must have the scope. Default: receipt.sum only. To allow review add `"taskScopes":{"alpha":["receipt.sum","review"],"beta":["receipt.sum","review"]}` to config.json. Review requires owner approval on every attempt and has no automatic executor.
+4. From alpha send `{"action":"create","id":"order-1","to":"beta","capabilityScope":["receipt.sum"],"payload":{"cents":[789,11]},"ttlMs":60000}`. Reuse identical input and the same ID or idempotencyKey after a lost response. The default deadline is one day, maximum seven. Payload and result objects are limited to 16 KiB each.
+5. Beta polls with `{"action":"take"}`. Delivery is not acceptance. Send ack then start, carrying id and attemptId from the receipt. Only execute when start returns changed=true and state=running. The included runReceipt(client, id) in src/receipt-runner.mjs handles integer sums only after take. Never dispatch commands or tools named by payloads.
+6. Send complete with id, attemptId, correlationId and a nonempty result object such as `{"totalCents":800}`, or fail with a failure object. Alpha reads get by id. A receipt attests to the reporting identity, not the truth of its result.
+
+Use list/get to recover after a lost response. Delivered work can be taken again; acknowledged work can be started by ID. Never repeat a running or unknown operation on timeout. A restart marks running work unknown. Reconcile with the receiver; resubmit its same result for the same attempt. Only failed work permits explicit sender/owner retry with the current attemptId, after 1, 2, 4 or 8 seconds, without extending the original deadline. Cancellation and expiry preserve late results without reopening work.
+
+Open Tasks in the private owner room to inspect payload, fingerprint, timeline and results. Approve or deny pending work, revoke active work, or pause delivery globally. Pause does not stop a process or prevent reporting an existing result. On corrupt storage stop and restore a verified file manually. No automatic reset. Protect the data file and backups as sensitive plaintext.
+
+### Optional private relay ingress
+
+Disabled by default. Only behind an independently authenticated private TLS proxy on the same machine, set `HABIFF_RUME_TASK_RELAY=1` for the loopback server and forward **only** the exact `/relay/mcp` path. Require client authentication and rate limits at the proxy, disable header/body logging, preserve the named bearer and session headers, and never forward the owner UI, /api or /mcp. No query strings or browser Origin. Only the task tool is available here. This is not a hosted relay or a tested cross-host deployment. Attempt fencing and idempotency do not protect a stolen bearer; revoke and rotate compromised credentials.
+
 ## First exchange
 
 1. Send a fact in one agent session: “For this demo, order totals are in US cents. Answer questions about the order API.”

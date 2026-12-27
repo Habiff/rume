@@ -624,6 +624,7 @@ export class RumeBridge {
     const channel = args.channel ? String(args.channel).trim() : root.channel || this.profile.channel || 'general'
     const payload = { text: body, channel, replyTo: messageId, from: this.profile.name }
     if (explicitReplyTo) payload.to = recipients
+    else if (recipients.length) payload.inferredTo = recipients
     const response = await this.client.sendMessage(payload, 'agent')
     return {
       ...mapReceipts(response),

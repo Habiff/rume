@@ -144,7 +144,7 @@ function createStub() {
     }
   }
 
-  function addMessage({ author, authorRole, text, channel = 'general', replyTo = null, from = null, to = [] }) {
+  function addMessage({ author, authorRole, text, channel = 'general', replyTo = null, from = null, to = [], inferredTo = [] }) {
     if (!state.channels.some((c) => c.name === channel)) {
       const error = new Error(`Channel #${channel} does not exist.`)
       error.status = 400
@@ -162,11 +162,16 @@ function createStub() {
       .filter((name) => typeof name === 'string')
       .map((name) => name.trim().replace(/^@+/, '').toLowerCase())
       .filter(Boolean))]
+    const inferred = [...new Set((Array.isArray(inferredTo) ? inferredTo : String(inferredTo).split(/[,\s]+/))
+      .filter((name) => typeof name === 'string')
+      .map((name) => name.trim().replace(/^@+/, '').toLowerCase())
+      .filter(Boolean))]
+    const durableTo = explicitTo.length ? explicitTo : inferred
     const mentions = [...new Set([...text.matchAll(/(?:^|\s)@([a-z0-9][a-z0-9-]*)/gi)].map((m) => m[1].toLowerCase()))]
     const unknown = []
     const archived = []
     const recipients = new Set()
-    for (const name of [...explicitTo, ...mentions]) {
+    for (const name of [...explicitTo, ...inferred, ...mentions]) {
       if (name === 'team') {
         for (const a of state.agents.values()) {
           if (!a.archived && a.online && a.name !== from) recipients.add(a.name)
@@ -197,7 +202,7 @@ function createStub() {
       createdAt: iso(),
       replyTo,
       threadId,
-      to: explicitTo,
+      to: durableTo,
       mentions,
       unknown,
       archived,
@@ -221,7 +226,7 @@ function createStub() {
     }
     state.deliveries.push(...deliveries)
     state.messages.push(message)
-    return { message, deliveries, threadId, blocked: [], routed: explicitTo.length ? 'to' : (mentions.length ? 'mention' : null) }
+    return { message, deliveries, threadId, blocked: [], routed: durableTo.length ? 'to' : (mentions.length ? 'mention' : null) }
   }
 
   const server = createServer(async (req, res) => {
@@ -339,6 +344,7 @@ function createStub() {
           replyTo: body.replyTo || null,
           from: isOwner ? null : author,
           to: body.to || [],
+          inferredTo: body.inferredTo || [],
         })
         return send(200, result)
       }
@@ -898,14 +904,32 @@ test('MCP bridge registers, runs every tool, heartbeats and keeps stdout clean',
     assert.equal(replied.data.replyTo, replyId)
     assert.equal(replied.data.threadId, questionId)
     assert.deepEqual(replied.data.addressed, ['claude-orders'])
-    assert.deepEqual(replied.data.to, [])
+    assert.deepEqual(replied.data.to, ['claude-orders'])
     assert.equal(replied.data.text, '@claude-orders Confirmed. I will format 2499 as $24.99.')
     assert.equal(stub.state.messages.find((m) => m.id === replied.data.id).replyTo, replyId)
+
+    // Auto-addressed reply to an archived agent keeps the reply in history
+    // without sending an explicit strict `to` that would reject the reply.
+    stub.state.agents.get('claude-orders').archived = true
+    const archivedReply = toolJson(
+      await rpc.request('tools/call', {
+        name: 'rume_reply',
+        arguments: { message_id: replyId, text: 'Archiving should not lose this answer.' },
+      }),
+    )
+    assert.equal(archivedReply.isError, false)
+    assert.deepEqual(archivedReply.data.to, ['claude-orders'])
+    assert.deepEqual(archivedReply.data.addressed, ['claude-orders'])
+    assert.deepEqual(archivedReply.data.archived, ['claude-orders'])
+    assert.deepEqual(archivedReply.data.deliveries, [])
+    assert.match(archivedReply.data.text, /^@claude-orders /)
+    assert.equal(stub.state.messages.some((m) => m.id === archivedReply.data.id), true)
+    stub.state.agents.get('claude-orders').archived = false
 
     const checked = toolJson(await rpc.request('tools/call', { name: 'rume_check', arguments: { message_id: questionId } }))
     assert.equal(checked.isError, false)
     assert.equal(checked.data.resolved, false)
-    assert.equal(checked.data.reply_count, 2)
+    assert.equal(checked.data.reply_count, 3)
     assert.equal(checked.data.last_reply.author, 'codex-api')
     assert.ok(checked.data.deliveries.some((d) => d.recipient === 'claude-orders' && d.state === 'queued'))
 

@@ -896,7 +896,9 @@ export class RumeStore {
     // Validate and normalize every explicit recipient before mutating pair
     // history or any other state. A rejected handoff must leave no trace.
     const explicitTo = normalizeExplicitTo(input.to)
-    if (explicitTo.length > 10) {
+    const inferredTo = normalizeExplicitTo(input.inferredTo)
+    const durableTo = explicitTo.length ? explicitTo : inferredTo
+    if (durableTo.length > 10) {
       throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
     }
     for (const name of explicitTo) {
@@ -925,7 +927,11 @@ export class RumeStore {
       seenRecipients.add(name)
       recipients.push(name)
     }
-    const allTargets = [...explicitTo.map((n) => [n, true]), ...mentions.map((n) => [n, false])]
+    const allTargets = [
+      ...explicitTo.map((n) => [n, true]),
+      ...inferredTo.map((n) => [n, false]),
+      ...mentions.map((n) => [n, false]),
+    ]
     for (const [name, isExplicit] of allTargets) {
       if (name === 'owner') continue
       if (name === 'team') {
@@ -964,7 +970,7 @@ export class RumeStore {
     // An owner message that names nobody still has to reach someone.
     // Order: agents already in the thread, then the owner's default agent,
     // then the room (every online or wakeable agent).
-    let routed = explicitTo.length ? 'to' : (mentions.length ? 'mention' : null)
+    let routed = explicitTo.length || inferredTo.length ? 'to' : (mentions.length ? 'mention' : null)
     const namedSomeone = explicitTo.length > 0 || mentions.length > 0
     if (authorRole === 'owner' && recipients.length === 0 && !namedSomeone) {
       if (replyTarget) {
@@ -1011,7 +1017,7 @@ export class RumeStore {
       createdAt: nowIso,
       replyTo: replyTarget ? replyTarget.id : null,
       threadId,
-      to: explicitTo,
+      to: durableTo,
       mentions,
       unknown,
       archived,

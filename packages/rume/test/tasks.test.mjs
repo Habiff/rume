@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { startRumeServer } from '../src/server.mjs'
 import { RumeClient } from '../src/client.mjs'
 import { RumeStore } from '../src/store.mjs'
+import { normalizeTask } from '../src/tasks.mjs'
 import { runReceipt } from '../src/receipt-runner.mjs'
 
 const agentKeys = { alpha: 'test-alpha-key', beta: 'test-beta-key', gamma: 'test-gamma-key' }
@@ -190,4 +191,28 @@ test('loopback only: relay defaults off and accepts only named-key task tools wh
   assert.equal((await post(agentKeys.alpha, 'tools/call', { name: 'rume_send' })).status, 403)
   const list = await (await post(agentKeys.alpha, 'tools/list')).json()
   assert.deepEqual(list.result.tools.map(tool => tool.name), ['rume_task'])
+})
+
+
+test('fault injection: malformed completed receipts are rejected before persistent repair', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rume-normalize-'))
+  const file = join(dir, 'data.json')
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new RumeStore({ file })
+  const { task } = store.createTask({ id: 'done', to: 'beta', capabilityScope: ['receipt.sum'], payload: { cents: [1] } }, { sender: 'alpha', role: 'agent' })
+  const proof = { id: task.id, attemptId: task.attemptId, correlationId: task.correlationId }
+  store.takeTasks({ recipient: 'beta' })
+  store.acknowledgeTask(task.id, proof)
+  store.startTask(task.id, proof)
+  store.completeTask(task.id, { ...proof, actor: 'beta', result: { totalCents: 1 } })
+  const disk = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(normalizeTask(disk.tasks[0]).result.totalCents, 1)
+  for (const result of [[], 'bad', {}, { totalCents: 1, oversized: 'x'.repeat(20000) }]) {
+    const damaged = { ...disk, tasks: [{ ...disk.tasks[0], result }] }
+    assert.equal(normalizeTask(damaged.tasks[0]), null)
+    const serialized = JSON.stringify(damaged)
+    writeFileSync(file, serialized)
+    assert.throws(() => new RumeStore({ file }), /Invalid Rume data/)
+    assert.equal(readFileSync(file, 'utf8'), serialized)
+  }
 })

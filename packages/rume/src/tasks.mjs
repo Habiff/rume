@@ -103,6 +103,7 @@ function publicTask(task) {
     unknownAt: task.unknownAt,
     result: task.result ? clone(task.result) : null,
     failure: task.failure ? clone(task.failure) : null,
+    attempts: clone(task.attempts),
     timeline: task.timeline.map((entry) => ({ ...entry })),
   }
 }
@@ -115,72 +116,106 @@ function approved(task) {
   return task.approval.fingerprint === envelope(task) && (!task.approvalRequired || task.approval.state === 'approved')
 }
 
+function validObject(value) {
+  if (value === null) return true
+  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0 &&
+    Buffer.byteLength(JSON.stringify(value)) <= MAX_TASK_PAYLOAD
+}
+
 export function normalizeTask(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null
-  if (typeof raw.sender !== 'string' || !raw.sender) return null
-  if (typeof raw.recipient !== 'string' || !raw.recipient) return null
-  if (typeof raw.createdAt !== 'string' || !Number.isFinite(Date.parse(raw.createdAt))) return null
-  const state = TASK_STATES.includes(raw.state) ? raw.state : 'unknown'
-  let payload
-  try { payload = normalizePayload(raw.payload) } catch { return null }
-  let capabilityScope
-  try { capabilityScope = normalizeCapabilities(raw.capabilityScope) } catch { return null }
-  if (typeof raw.approvalRequired !== 'boolean' || !Number.isInteger(raw.attempt) || raw.attempt < 0 || raw.attempt > 4 ||
-      !raw.fingerprint || typeof raw.correlationId !== 'string' || !raw.correlationId || !Array.isArray(raw.timeline) ||
-      (raw.approvalRequired && !['pending', 'approved', 'denied'].includes(raw.approval?.state)) ||
-      (raw.approvalRequired && raw.approval.state === 'approved' && (raw.approval.approvedBy !== 'owner' ||
-        !raw.timeline.some(e => e.actor === 'owner' && e.attemptId === raw.attemptId && e.at === raw.approval.approvedAt))) ||
-      (!raw.approvalRequired && raw.approval?.state !== 'not-required')) return null
-  if (!TASK_STATES.includes(raw.state) || !Number.isFinite(Date.parse(raw.expiresAt)) || !raw.attemptId ||
-      !raw.timeline?.length || raw.timeline.at(-1).state !== state || raw.approval?.fingerprint !== envelope(raw) ||
-      (state === 'completed' && !raw.result)) return null
+  if (typeof raw.sender !== 'string' || !raw.sender || typeof raw.recipient !== 'string' || !raw.recipient) return null
+  const at = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null
+  if (typeof raw.createdAt !== 'string' || !at(raw.createdAt)) return null
+  if (!TASK_STATES.includes(raw.state) || raw.expiresAt === null || !at(raw.expiresAt)) return null
+  if (!Number.isInteger(raw.attempt) || raw.attempt < 0 || raw.attempt > 4) return null
+  if (typeof raw.attemptId !== 'string' || !/^[0-9a-f-]{36}$/.test(raw.attemptId)) return null
+  if (typeof raw.fingerprint !== 'string' || !raw.fingerprint || typeof raw.idempotencyKey !== 'string') return null
+  if (typeof raw.approvalRequired !== 'boolean' || typeof raw.correlationId !== 'string' || !raw.correlationId) return null
+  let payload, capabilityScope
+  try {
+    payload = normalizePayload(raw.payload)
+    capabilityScope = normalizeCapabilities(raw.capabilityScope)
+  } catch { return null }
+  if (capabilityScope.length !== 1 || !['receipt.sum', 'review'].includes(capabilityScope[0])) return null
+  if (!raw.approval || typeof raw.approval !== 'object' || typeof raw.approval.fingerprint !== 'string') return null
+  const approvedState = ['pending', 'approved', 'denied'].includes(raw.approval.state)
+  if (raw.approvalRequired ? !approvedState : raw.approval.state !== 'not-required') return null
+  const text = value => typeof value === 'string' && value ? value : null
+  if (text(raw.deliveryId) !== (raw.deliveryId || null) || text(raw.messageId) !== (raw.messageId || null) ||
+      text(raw.resultMessageId) !== (raw.resultMessageId || null) ||
+      text(raw.approval.approvedAt) !== (raw.approval.approvedAt || null) ||
+      text(raw.approval.approvedBy) !== (raw.approval.approvedBy || null)) return null
+  if ((raw.state === 'completed' && (raw.result === null || !validObject(raw.result))) ||
+      (raw.state === 'failed' && (raw.failure === null || !validObject(raw.failure))) ||
+      !validObject(raw.result) || !validObject(raw.failure) || !validObject(raw.lateResult?.result) ||
+      !validObject(raw.lateResult?.failure) || !validObject(raw.lateResult)) return null
+  const index = TASK_STATES.indexOf(raw.state)
+  const eventTimes = ['deliveredAt', 'acknowledgedAt', 'startedAt', 'completedAt', 'failedAt', 'cancelledAt', 'expiredAt', 'unknownAt']
+  const normalized = { ...raw, payload, capabilityScope }
+  for (const field of eventTimes) {
+    if (at(raw[field]) !== (raw[field] || null)) return null
+    normalized[field] = at(raw[field])
+  }
+  if (raw.state === 'completed' && !raw.completedAt) return null
+  if (raw.state === 'failed' && !raw.failedAt) return null
+  if (index >= 1 && !raw.deliveredAt) return null
+  if (index >= 2 && !raw.acknowledgedAt) return null
+  if (index >= 3 && !raw.startedAt) return null
+  if (!Array.isArray(raw.timeline) || !raw.timeline.length || raw.timeline.length > 100) return null
+  const timeline = raw.timeline.map(entry => {
+    if (!entry || !TASK_STATES.includes(entry.state) || !at(entry.at) ||
+        typeof entry.actor !== 'string' || !entry.actor || !Number.isInteger(entry.attempt) ||
+        entry.attempt < 0 || entry.attempt > raw.attempt || typeof entry.attemptId !== 'string') return null
+    return {
+      at: entry.at,
+      state: entry.state,
+      actor: entry.actor.slice(0, 40),
+      attempt: entry.attempt,
+      attemptId: entry.attemptId,
+      ...(typeof entry.note === 'string' ? { note: entry.note.slice(0, 500) } : {}),
+    }
+  })
+  if (timeline.some(entry => !entry) || timeline.at(-1).state !== raw.state || timeline.at(-1).attemptId !== raw.attemptId) return null
+  if (!['queued', 'unknown'].includes(raw.state) &&
+      !timeline.some(e => e.state === raw.state && e.attemptId === raw.attemptId)) return null
+  if (raw.approvalRequired && raw.approval.state === 'approved' &&
+      !timeline.some(e => e.actor === 'owner' && e.attemptId === raw.attemptId && e.at === raw.approval.approvedAt)) return null
+  if (raw.approval.fingerprint !== envelope(normalized) || raw.fingerprint !== taskFingerprint({
+    sender: raw.sender, recipient: raw.recipient, capabilityScope, payload,
+    correlationId: raw.correlationId, ttlMs: Date.parse(raw.expiresAt) - Date.parse(raw.createdAt),
+    approvalRequired: raw.approvalRequired, id: raw.id, idempotencyKey: raw.idempotencyKey,
+  })) return null
+  let attempts = []
+  if (raw.attempts !== undefined) {
+    if (!Array.isArray(raw.attempts) || raw.attempts.length > raw.attempt) return null
+    attempts = raw.attempts.map(entry => {
+      if (!entry || typeof entry !== 'object' || !validObject(entry.failure) || entry.failure === null ||
+          !Number.isInteger(entry.attempt) || entry.attempt < 0 || typeof entry.attemptId !== 'string' ||
+          !entry.approval || typeof entry.approval !== 'object') return null
+      return clone(entry)
+    })
+    if (attempts.some(entry => !entry)) return null
+  }
   return {
-    id: raw.id,
-    sender: raw.sender,
-    recipient: raw.recipient,
-    capabilityScope,
-    payload,
-    createdAt: raw.createdAt,
-    expiresAt: typeof raw.expiresAt === 'string' && Number.isFinite(Date.parse(raw.expiresAt)) ? raw.expiresAt : null,
-    correlationId: typeof raw.correlationId === 'string' && raw.correlationId ? raw.correlationId : raw.id,
-    state,
-    attempt: Number.isInteger(raw.attempt) && raw.attempt >= 0 ? raw.attempt : 0,
-    deliveryId: typeof raw.deliveryId === 'string' ? raw.deliveryId : null,
-    messageId: typeof raw.messageId === 'string' ? raw.messageId : null,
-    attemptId: typeof raw.attemptId === 'string' && raw.attemptId ? raw.attemptId : randomUUID(),
-    approvalRequired: !!raw.approvalRequired,
-    approval: raw.approval && typeof raw.approval === 'object'
-      ? {
-          state: ['pending', 'approved', 'denied', 'not-required'].includes(raw.approval.state) ? raw.approval.state : 'pending',
-          fingerprint: typeof raw.approval.fingerprint === 'string' ? raw.approval.fingerprint : null,
-          approvedAt: typeof raw.approval.approvedAt === 'string' ? raw.approval.approvedAt : null,
-          approvedBy: typeof raw.approval.approvedBy === 'string' ? raw.approval.approvedBy : null,
-        }
-      : { state: 'not-required', fingerprint: null, approvedAt: null, approvedBy: null },
-    resultMessageId: typeof raw.resultMessageId === 'string' ? raw.resultMessageId : null,
-    lateResult: raw.lateResult && typeof raw.lateResult === 'object' && !Array.isArray(raw.lateResult) ? clone(raw.lateResult) : null,
-    deliveredAt: typeof raw.deliveredAt === 'string' ? raw.deliveredAt : null,
-    acknowledgedAt: typeof raw.acknowledgedAt === 'string' ? raw.acknowledgedAt : null,
-    startedAt: typeof raw.startedAt === 'string' ? raw.startedAt : null,
-    completedAt: typeof raw.completedAt === 'string' ? raw.completedAt : null,
-    failedAt: typeof raw.failedAt === 'string' ? raw.failedAt : null,
-    cancelledAt: typeof raw.cancelledAt === 'string' ? raw.cancelledAt : null,
-    expiredAt: typeof raw.expiredAt === 'string' ? raw.expiredAt : null,
-    unknownAt: typeof raw.unknownAt === 'string' ? raw.unknownAt : null,
-    result: raw.result && typeof raw.result === 'object' && !Array.isArray(raw.result) ? clone(raw.result) : null,
-    failure: raw.failure && typeof raw.failure === 'object' && !Array.isArray(raw.failure) ? clone(raw.failure) : null,
-    fingerprint: typeof raw.fingerprint === 'string' ? raw.fingerprint : '',
-    idempotencyKey: typeof raw.idempotencyKey === 'string' ? raw.idempotencyKey : '',
-    timeline: Array.isArray(raw.timeline)
-      ? raw.timeline.filter((e) => e && typeof e.state === 'string' && typeof e.at === 'string').slice(-100).map((e) => ({
-          at: e.at,
-          state: e.state,
-          actor: typeof e.actor === 'string' ? e.actor : 'unknown',
-          attempt: Number.isInteger(e.attempt) ? e.attempt : 0,
-          ...(typeof e.attemptId === 'string' ? { attemptId: e.attemptId } : {}),
-          ...(typeof e.note === 'string' ? { note: e.note.slice(0, 500) } : {}),
-        }))
-      : [],
+    ...normalized,
+    correlationId: raw.correlationId,
+    attempt: raw.attempt,
+    attemptId: raw.attemptId,
+    deliveryId: text(raw.deliveryId),
+    messageId: text(raw.messageId),
+    approval: {
+      state: raw.approval.state,
+      fingerprint: raw.approval.fingerprint,
+      approvedAt: text(raw.approval.approvedAt),
+      approvedBy: text(raw.approval.approvedBy),
+    },
+    resultMessageId: text(raw.resultMessageId),
+    lateResult: validObject(raw.lateResult) && raw.lateResult ? clone(raw.lateResult) : null,
+    result: validObject(raw.result) && raw.result ? clone(raw.result) : null,
+    failure: validObject(raw.failure) && raw.failure ? clone(raw.failure) : null,
+    attempts,
+    timeline,
   }
 }
 
@@ -380,21 +415,25 @@ export function takeTasks(data, { allowed = () => true, recipient, limit = 20, n
   const agent = typeof recipient === 'string' ? recipient.trim().toLowerCase() : ''
   if (!agent) throw taskError('recipient is required.', 400, 'recipient-required')
   const max = Math.max(1, Math.min(50, Number(limit) || 20))
-  const result = []
+  const queued = []
+  const delivered = []
   for (const task of data.tasks || []) {
     if (task.recipient !== agent || !allowed(task)) continue
     expireIfNeeded(task, now)
-    if (task.state === 'delivered' && approved(task)) {
+    if (task.state === 'queued' && approved(task)) queued.push(task)
+    else if (task.state === 'delivered' && approved(task)) delivered.push(publicTask(task))
+  }
+  const result = []
+  // Interleave recovery with new work so unacknowledged deliveries cannot
+  // starve queued tasks (or the reverse) as receivers repeatedly poll.
+  while (result.length < max && (queued.length || delivered.length)) {
+    const task = queued.shift()
+    if (task) {
+      task.deliveryId = randomUUID()
+      transition(task, 'delivered', agent, new Date(now).toISOString(), 'transport delivery; not execution')
       result.push(publicTask(task))
-      if (result.length >= max) break
-      continue
     }
-    if (task.state !== 'queued') continue
-    if (!approved(task)) continue
-    task.deliveryId = randomUUID()
-    transition(task, 'delivered', agent, new Date(now).toISOString(), 'transport delivery; not execution')
-    result.push(publicTask(task))
-    if (result.length >= max) break
+    if (result.length < max && delivered.length) result.push(delivered.shift())
   }
   return { tasks: result, count: result.length }
 }
@@ -498,12 +537,19 @@ export function retryTask(data, id, { actor, role = 'agent', now = Date.now(), a
     throw taskError('Only the sender or owner may retry this task.', 403, 'sender-required')
   }
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
-  if (task.state === 'completed') throw taskError('Completed tasks are not retried.', 409, 'invalid-task-transition')
   if (attemptId !== task.attemptId || task.state !== 'failed' || now >= Date.parse(task.expiresAt)) {
     throw taskError('Task is not retryable.', 409, 'invalid-task-transition')
   }
   if (now < Date.parse(task.failedAt) + 1000 * 2 ** task.attempt) throw taskError('Wait before retry.', 409, 'retry-backoff')
   if (task.attempt >= 4) throw taskError('Task retry limit reached.', 409, 'retry-limit')
+  task.attempts ||= []
+  task.attempts.push({
+    attempt: task.attempt, attemptId: task.attemptId, deliveryId: task.deliveryId,
+    failure: clone(task.failure), failedAt: task.failedAt, deliveredAt: task.deliveredAt,
+    acknowledgedAt: task.acknowledgedAt, startedAt: task.startedAt,
+    approval: clone(task.approval),
+  })
+  task.attempts = task.attempts.slice(-5)
   task.attempt += 1
   task.attemptId = randomUUID()
   task.deliveryId = null

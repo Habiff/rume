@@ -1,0 +1,159 @@
+diff --git a/packages/rume/src/mcp.mjs b/packages/rume/src/mcp.mjs
+index 0b4ec4e..6562a44 100644
+--- a/packages/rume/src/mcp.mjs
++++ b/packages/rume/src/mcp.mjs
+@@ -100,2 +100,3 @@ function mapReceipts(response) {
+     loopBlocked: !!message.loopBlocked,
++    to: Array.isArray(message.to) ? message.to : [],
+     deliveries: deliveries.map((d) => ({
+@@ -578,3 +579,3 @@ export class RumeBridge {
+     const response = await this.client.sendMessage(
+-      { text: body, channel, from: this.profile.name },
++      { text: body, channel, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
+       'agent',
+@@ -619,3 +620,3 @@ export class RumeBridge {
+     const response = await this.client.sendMessage(
+-      { text: body, channel, replyTo: messageId, from: this.profile.name },
++      { text: body, channel, replyTo: messageId, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
+       'agent',
+@@ -654,2 +655,3 @@ export class RumeBridge {
+         authorRole: m.authorRole || 'agent',
++        to: Array.isArray(m.to) ? m.to : [],
+         replyTo: m.replyTo || null,
+@@ -697,2 +699,3 @@ export class RumeBridge {
+         authorRole: root.authorRole,
++        to: Array.isArray(root.to) ? root.to : [],
+         text: root.text,
+diff --git a/packages/rume/src/server.mjs b/packages/rume/src/server.mjs
+index d79d2f5..872e6a6 100644
+--- a/packages/rume/src/server.mjs
++++ b/packages/rume/src/server.mjs
+@@ -873,4 +873,4 @@ export async function startRumeServer(options = {}) {
+           role === 'owner'
+-            ? { text: body.text, channel: body.channel, replyTo: body.replyTo, authorRole: 'owner' }
+-            : { text: body.text, channel: body.channel, replyTo: body.replyTo, authorRole: 'agent', from: asAgent(body.from) }
++            ? { text: body.text, channel: body.channel, replyTo: body.replyTo, to: body.to, authorRole: 'owner' }
++            : { text: body.text, channel: body.channel, replyTo: body.replyTo, to: body.to, authorRole: 'agent', from: asAgent(body.from) }
+         const result = store.sendMessage(payload)
+diff --git a/packages/rume/src/store.mjs b/packages/rume/src/store.mjs
+index 3f50caa..c9a42ff 100644
+--- a/packages/rume/src/store.mjs
++++ b/packages/rume/src/store.mjs
+@@ -70,2 +70,22 @@ export function parseMentions(text) {
+ 
++function normalizeExplicitTo(to) {
++  if (to === undefined || to === null || to === '') return []
++  if (typeof to !== 'string' && !Array.isArray(to)) {
++    throw new RumeError('to must be an agent name or an array of agent names.', 400, 'invalid-to')
++  }
++  const items = Array.isArray(to) ? to : to.split(/[,\s]+/)
++  const out = []
++  const seen = new Set()
++  for (const raw of items) {
++    if (typeof raw !== 'string') {
++      throw new RumeError('to entries must be strings.', 400, 'invalid-to')
++    }
++    const name = raw.trim().replace(/^@+/, '').toLowerCase()
++    if (!name || seen.has(name)) continue
++    seen.add(name)
++    out.push(name)
++  }
++  return out
++}
++
+ export function createEmptyData(nowIso) {
+@@ -140,2 +160,3 @@ function normalizeMessage(raw) {
+     threadId: raw.threadId,
++    to: Array.isArray(raw.to) ? raw.to.filter((m) => typeof m === 'string') : [],
+     mentions: Array.isArray(raw.mentions) ? raw.mentions.filter((m) => typeof m === 'string') : [],
+@@ -861,6 +882,10 @@ export class RumeStore {
+     // Owner replies can unblock a stuck pair; clear history before counting.
+-    if (authorRole === 'owner') this.clearPairLogForOwner(parseMentions(rawText))
++    const explicitTo = normalizeExplicitTo(input.to)
++    if (explicitTo.length > 10) {
++      throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
++    }
++    const mentions = parseMentions(rawText)
++    if (authorRole === 'owner') this.clearPairLogForOwner([...explicitTo, ...mentions])
+     this.data.pairLog = this.data.pairLog.filter((entry) => nowMs - entry.at < this.pairWindowMs)
+ 
+-    const mentions = parseMentions(rawText)
+     const unknown = []
+@@ -875,3 +900,4 @@ export class RumeStore {
+     }
+-    for (const name of mentions) {
++    const allTargets = [...explicitTo.map((n) => [n, true]), ...mentions.map((n) => [n, false])]
++    for (const [name, isExplicit] of allTargets) {
+       if (name === 'owner') continue
+@@ -886,2 +912,3 @@ export class RumeStore {
+       if (!agent) {
++        if (isExplicit) throw new RumeError(`Recipient "${name}" is not registered.`, 400, 'unknown-recipient')
+         unknown.push(name)
+@@ -890,2 +917,3 @@ export class RumeStore {
+       if (agent.archived) {
++        if (isExplicit) throw new RumeError(`Recipient "${name}" is archived.`, 400, 'archived-recipient')
+         archived.push(name)
+@@ -911,4 +939,4 @@ export class RumeStore {
+     // then the room (every online or wakeable agent).
+-    let routed = mentions.length ? 'mention' : null
+-    const namedSomeone = mentions.length > 0
++    let routed = explicitTo.length ? 'to' : (mentions.length ? 'mention' : null)
++    const namedSomeone = explicitTo.length > 0 || mentions.length > 0
+     if (authorRole === 'owner' && recipients.length === 0 && !namedSomeone) {
+@@ -958,2 +986,3 @@ export class RumeStore {
+       threadId,
++      to: explicitTo,
+       mentions,
+@@ -1275,2 +1304,3 @@ export class RumeStore {
+         authorRole: message.authorRole,
++        to: Array.isArray(message.to) ? message.to : [],
+         text: message.text,
+diff --git a/packages/rume/test/delivery.test.mjs b/packages/rume/test/delivery.test.mjs
+index 77562a8..e765d09 100644
+--- a/packages/rume/test/delivery.test.mjs
++++ b/packages/rume/test/delivery.test.mjs
+@@ -369,2 +369,44 @@ test('NOT_WAKEABLE fallback is truthful and keeps a live-inbox path', async () =
+ 
++test('RUME-004 durable addressed handoff persists to and rejects invalid recipients', async () => {
++  const home = mkdtempSync(join(tmpdir(), 'rume-handoff-'))
++  let ctx = await start({ home })
++  try {
++    await ctx.register('alice')
++    await ctx.register('bob')
++    await ctx.register('arch')
++    ctx.server.store.data.agents.arch.archived = true
++    await ctx.owner('POST', '/api/control', { defaultAgent: 'alice' })
++    ctx.offline('bob')
++
++    const sent = await ctx.owner('POST', '/api/messages', { text: 'handoff', to: ['bob', '@bob'] })
++    assert.equal(sent.status, 200)
++    assert.deepEqual(sent.json.message.to, ['bob'])
++    assert.equal(sent.json.routed, 'to')
++    assert.equal(sent.json.deliveries.length, 1)
++    assert.equal(sent.json.deliveries[0].recipient, 'bob')
++    assert.deepEqual(sent.json.notWakeable, [{ recipient: 'bob', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' }])
++
++    const n = ctx.server.store.data.messages.length
++    for (const [to, code] of [[['ghost'], 'unknown-recipient'], [['arch'], 'archived-recipient'], [{}, 'invalid-to'], [Array.from({ length: 11 }, (_, i) => `a${i}`), 'too-many-recipients']]) {
++      const r = await ctx.owner('POST', '/api/messages', { text: 'x', to })
++      assert.equal(r.status, 400)
++      assert.equal(r.json.code, code)
++    }
++    assert.equal(ctx.server.store.data.messages.length, n)
++
++    const id = sent.json.message.id
++    await ctx.close()
++    ctx = await start({ home })
++    const st = await ctx.owner('GET', `/api/messages/status?id=${encodeURIComponent(id)}`)
++    assert.deepEqual(st.json.message.to, ['bob'])
++    assert.equal(st.json.deliveries[0].state, 'queued')
++    const inbox = await ctx.agent('GET', '/api/inbox?agent=bob')
++    assert.equal(inbox.json.count, 1)
++    assert.deepEqual(inbox.json.messages[0].to, ['bob'])
++  } finally {
++    await ctx.close()
++    rmSync(home, { recursive: true, force: true })
++  }
++})
++
+ test('resolving a thread cancels queued deliveries and pending wake work', async () => {

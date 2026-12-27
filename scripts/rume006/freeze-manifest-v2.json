@@ -1,0 +1,60 @@
+{
+  "schema": "rume006-freeze-manifest/v2",
+  "created_at": "2026-12-27T06:50:00Z",
+  "supersedes": "freeze-manifest.json",
+  "status": "RE-FROZEN_BEFORE_ADMISSION",
+  "candidate_commit": "4b186ef4a15b279a742f13fb246256e1456d9f25",
+  "candidate_tree": "2f602376cef6743d4cce441114b9d6d59051f07f",
+  "rollback_baseline": "3a1f537fb1a00fc554cd3c1d97d5c59658feb929",
+  "rollback_tree": "276040ee9075f271e7c8f38a0084bdd80cfd215e",
+  "authoritative_rume004_patch": {
+    "path": "E:/agent-sync/reports/rume-rume004-20261227/rume004.patch",
+    "bytes": 7772,
+    "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
+  },
+  "rume006_pack_measured_hashes": {
+    "rume004-tracked.patch": {
+      "bytes": 6477,
+      "sha256": "8d4c315451e6e5127381129413f4f0af5335cc5ba8d030d268817312132d07e7",
+      "note": "Non-authoritative alternate diff representation; use authoritative rume004.patch (a10e8777...) instead."
+    },
+    "rume006-harness.test.mjs": {
+      "bytes": 9370,
+      "sha256": "95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c",
+      "note": "Full harness (replaces stale 49422bd8 citation)."
+    },
+    "rume006-harness-compact.test.mjs": {
+      "bytes": 5867,
+      "sha256": "d000f1575dea21b39832849a098a9e944d460675b4d9a4e87e294392b71a2039"
+    },
+    "rume006-aws.sh": {
+      "bytes": 8262,
+      "sha256": "6a41d5d7ad39062fc47eecbb7a34757619202af4e8e5a938bfc9d56233be382d",
+      "note": "Over Build Box 4000-char limit (4699 chars); do not submit unchanged."
+    },
+    "submit_rume006.py": {
+      "bytes": 7092,
+      "sha256": "6b739f4c5d3b237a5688592950062c53017e147349ce5d41e5b3292432ad0562"
+    }
+  },
+  "failed_rume004_job": {
+    "job_id": "0170dd8c-053d-4e38-a4df-4506b5309505",
+    "attempt": 2,
+    "command_id": "ddd0705a-71eb-432d-8135-627c0c4bd175",
+    "status": "Failed",
+    "lane_id": "i-0c8691a83a16add9a",
+    "log_len": 1232,
+    "root_cause": "ReferenceError: l is not defined in minified inline Node patch applier (`q=\"\",l,i=0`) before patch or tests ran.",
+    "g0": "G0_NOOP_STOP_DRAIN=OK wait_rc=143",
+    "preserved_warning": "/tmp/r4.sh: line 1: wait_for: No record of process 9843",
+    "rume004_aws_sh_sha256": "a74797af0582aef5ef92dfd344de942a8cada902651ec9204fe6b46af5eae32b"
+  },
+  "required_before_next_job": [
+    "Fix ReferenceError: l is not defined in inline patch applier (or avoid inline patcher by pinning a pushed working branch commit on private Gitea).",
+    "Keep Build Box command <= 4000 chars.",
+    "Confirm lane i-0c8691a83a16add9a released (queue=0, running=0, lanes=0).",
+    "Include RUME-004 authoritative patch and RUME-006 acceptance controls (F1, F2, bystander isolation, blind-send idempotency, MCP fallback text) in one bounded managed AWS job."
+  ],
+  "preserved_rume005_wait_warning": "/tmp/rume005-aws.sh: line 1: wait_for: No record of process 9779",
+  "manager_truncation_boundary_chars": 2500
+}

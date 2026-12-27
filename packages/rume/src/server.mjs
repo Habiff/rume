@@ -871,8 +871,8 @@ export async function startRumeServer(options = {}) {
         const body = await readJsonBody(req)
         const payload =
           role === 'owner'
-            ? { text: body.text, channel: body.channel, replyTo: body.replyTo, authorRole: 'owner' }
-            : { text: body.text, channel: body.channel, replyTo: body.replyTo, authorRole: 'agent', from: asAgent(body.from) }
+            ? { text: body.text, channel: body.channel, replyTo: body.replyTo, to: body.to, authorRole: 'owner' }
+            : { text: body.text, channel: body.channel, replyTo: body.replyTo, to: body.to, authorRole: 'agent', from: asAgent(body.from) }
         const result = store.sendMessage(payload)
         return sendJson(res, 200, result)
       }

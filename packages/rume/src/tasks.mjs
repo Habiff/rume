@@ -444,7 +444,7 @@ export function completeTask(data, id, { actor, result, correlationId, attemptId
       return { task: publicTask(task), changed: false, duplicate: true, late: true }
     }
     task.lateResult = { result: normalizedResult, receivedAt: new Date(now).toISOString(), actor }
-    transition(task, 'cancelled', actor, new Date(now).toISOString(), 'late result preserved after deadline or cancellation')
+    transition(task, task.state, actor, new Date(now).toISOString(), 'late result preserved after deadline or cancellation')
     return { task: publicTask(task), changed: true, late: true }
   }
   if (!task.startedAt || !['running', 'unknown'].includes(task.state)) {

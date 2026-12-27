@@ -210,6 +210,10 @@ export class RumeClient {
     return this.request('GET', '/api/channels', { auth })
   }
 
+  task(body, auth = 'agent') {
+    return this.request('POST', '/api/tasks', { body, auth })
+  }
+
   inbox({ agent, wait = 0, limit = 20 } = {}) {
     const params = new URLSearchParams()
     params.set('agent', agent)

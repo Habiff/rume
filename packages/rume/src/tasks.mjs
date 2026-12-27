@@ -332,11 +332,12 @@ function expireIfNeeded(task, now) {
   return true
 }
 
-export function listTasks(data, { role = 'agent', actor = '', recipient, state, limit = 50, now = Date.now() } = {}) {
+export function listTasks(data, { role = 'agent', actor = '', visible = () => true, recipient, state, limit = 50, now = Date.now() } = {}) {
   const max = Math.max(1, Math.min(200, Number(limit) || 50))
   const items = []
   for (const task of [...(data.tasks || [])].reverse()) {
     if (role !== 'owner' && task.sender !== actor && task.recipient !== actor) continue
+    if (!visible(task)) continue
     if (recipient && task.recipient !== recipient) continue
     if (state && task.state !== state) continue
     expireIfNeeded(task, now)
@@ -369,13 +370,13 @@ export function markTaskDelivered(data, id, { actor, deliveryId, now = Date.now(
   return { task: publicTask(task), changed: true }
 }
 
-export function takeTasks(data, { recipient, limit = 20, now = Date.now() } = {}) {
+export function takeTasks(data, { allowed = () => true, recipient, limit = 20, now = Date.now() } = {}) {
   const agent = typeof recipient === 'string' ? recipient.trim().toLowerCase() : ''
   if (!agent) throw taskError('recipient is required.', 400, 'recipient-required')
   const max = Math.max(1, Math.min(50, Number(limit) || 20))
   const result = []
   for (const task of data.tasks || []) {
-    if (task.recipient !== agent) continue
+    if (task.recipient !== agent || !allowed(task)) continue
     expireIfNeeded(task, now)
     if (task.state === 'delivered' && approved(task)) {
       result.push(publicTask(task))
@@ -471,14 +472,14 @@ export function failTask(data, id, { actor, attemptId, failure, now = Date.now()
   return { task: publicTask(task), changed: true }
 }
 
-export function cancelTask(data, id, { actor, role = 'agent', now = Date.now() } = {}) {
+export function cancelTask(data, id, { revoke = false, actor, role = 'agent', now = Date.now() } = {}) {
   const task = findTask(data, id)
   requireTaskAccess(task, role, actor)
   if (role !== 'owner' && actor !== task.sender) throw taskError('Sender required.', 403, 'sender-required')
   if (task.state === 'cancelled') return { task: publicTask(task), changed: false }
   if (TERMINAL.has(task.state)) throw taskError('Task is already terminal.', 409, 'invalid-task-transition')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
-  transition(task, 'cancelled', actor || 'owner', new Date(now).toISOString(), 'cancelled by authorized sender/owner')
+  transition(task, 'cancelled', actor || 'owner', new Date(now).toISOString(), revoke ? 'owner revoked execution' : 'cancelled by authorized sender/owner')
   return { task: publicTask(task), changed: true }
 }
 

@@ -816,6 +816,7 @@ test('MCP bridge registers, runs every tool, heartbeats and keeps stdout clean',
       'rume_resolve',
       'rume_send',
       'rume_set_identity',
+      'rume_task',
       'rume_whoami',
     ])
     const sendTool = listed.result.tools.find((t) => t.name === 'rume_send')

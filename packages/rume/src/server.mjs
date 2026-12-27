@@ -1,3 +1,4 @@
+import { taskRequest } from './task-api.mjs'
 // Rume HTTP server: owner API, agent API, SSE stream, and static owner room.
 // Zero runtime dependencies. Built with node:http.
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -25,6 +26,7 @@ import {
   DEFAULT_PORT,
   SERVICE,
   loadConfig,
+  validateAgentName,
   normalizeHost,
   normalizePort,
   saveConfig,
@@ -220,7 +222,11 @@ export async function startRumeServer(options = {}) {
   // The shared agentKey keeps working for local bridges.
   const agentKeys = new Map()
   for (const [name, key] of Object.entries(options.agentKeys || {})) {
-    if (typeof key === 'string' && key && key !== ownerToken && key !== agentKey) agentKeys.set(name, key)
+    if (typeof key === 'string' && key && key !== ownerToken && key !== agentKey) {
+      validateAgentName(name)
+      if ([...agentKeys.values()].includes(key)) throw new Error('Per-agent keys must be unique.')
+      agentKeys.set(name, key)
+    }
   }
 
   let broadcast = () => {}
@@ -498,7 +504,7 @@ export async function startRumeServer(options = {}) {
         sendError(res, error.status, error.message, error.code)
         return
       }
-      logger(`request failed: ${error instanceof Error ? error.stack || error.message : String(error)}`)
+      logger('request failed: internal error')
       sendError(res, 500, 'Rume hit an unexpected error. Check the server log.', 'internal-error')
     })
   })
@@ -533,7 +539,7 @@ export async function startRumeServer(options = {}) {
     if (method === 'DELETE') {
       const session = mcpSessions.get(sessionId)
       if (!session) return sendError(res, 404, 'MCP session not found.', 'session-not-found')
-      if (session.name !== name) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
+      if ((session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
       session.bridge.close()
       mcpSessions.delete(sessionId)
       res.writeHead(204, securityHeaders())
@@ -544,7 +550,7 @@ export async function startRumeServer(options = {}) {
       throw error
     })
     let session = sessionId ? mcpSessions.get(sessionId) : null
-    if (session && session.name !== name) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
+    if (session && (session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
     let newSession = ''
     if (!session) {
       const profile = {
@@ -554,7 +560,7 @@ export async function startRumeServer(options = {}) {
         client: String(req.headers['x-rume-client'] || url.searchParams.get('client') || 'remote-mcp').slice(0, 40),
       }
       const client = new RumeClient({ url: boundAddress().base, agentKey: key })
-      session = { name, bridge: new RumeBridge({ client, profile, version, log: logger }), lastUsed: Date.now() }
+      session = { name, bound: key !== agentKey, bridge: new RumeBridge({ client, profile, version, log: logger }), lastUsed: Date.now() }
       newSession = randomUUID()
       mcpSessions.set(newSession, session)
     }
@@ -662,9 +668,21 @@ export async function startRumeServer(options = {}) {
     }
 
     switch (path) {
+      case '/api/tasks': {
+        requireAny()
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const body = await readJsonBody(req)
+        try {
+          return sendJson(res, 200, taskRequest(store, agentKeys, options.taskScopes || {}, role, boundAgent, body))
+        } catch (error) {
+          if (error.status && error.code) throw new RumeError(error.message, error.status, error.code)
+          throw error
+        }
+      }
       case '/api/state': {
         if (method !== 'GET') return methodNotAllowed('GET')
         requireOwner()
+        store.reconcileTasks()
         return sendJson(res, 200, store.state({ version, startedAt }))
       }
       case '/api/events': {

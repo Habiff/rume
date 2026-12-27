@@ -1528,6 +1528,7 @@ test('two MCP bridges run a full question, reply, check and resolve exchange on 
       'rume_resolve',
       'rume_send',
       'rume_set_identity',
+      'rume_task',
       'rume_whoami',
     ])
 

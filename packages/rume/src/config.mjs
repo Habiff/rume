@@ -81,6 +81,7 @@ export function saveConfig(config, home = rumeHome()) {
     ownerToken: config.ownerToken || newToken(32),
     agentKey: config.agentKey || newToken(24),
     dataDir: config.dataDir || dir,
+    ...(config.taskScopes ? { taskScopes: config.taskScopes } : {}),
     ...(config.agentKeys && typeof config.agentKeys === 'object' && Object.keys(config.agentKeys).length
       ? { agentKeys: { ...config.agentKeys } }
       : {}),

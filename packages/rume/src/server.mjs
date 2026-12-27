@@ -1,4 +1,5 @@
 import { taskRequest } from './task-api.mjs'
+import { createHarness, HARNESS_CONTRACT_VERSION } from './harness.mjs'
 // Rume HTTP server: owner API, agent API, SSE stream, and static owner room.
 // Zero runtime dependencies. Built with node:http.
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -296,6 +297,21 @@ export async function startRumeServer(options = {}) {
     return wakeModeFor(wakeConfigSnapshot(), name)
   }
   const mcpSessions = new Map()
+  const harness = createHarness({
+    store,
+    keys: agentKeys,
+    grants: options.taskScopes || {},
+    taskRequest,
+    now: () => store.now(),
+  })
+  const harnessEnabled = options.harness !== false
+  if (harnessEnabled) {
+    store.onTasksChanged = (tasks) => {
+      waker?.onTasks?.(tasks)
+      try { harness.onTasks(tasks) } catch (error) { logger(`harness event failed: ${error?.message || error}`) }
+    }
+    harness.sweep()
+  }
 
   const sseClients = new Set()
   const maxSseClients = envInt(options.maxSseClients, 20, 1)
@@ -702,8 +718,52 @@ export async function startRumeServer(options = {}) {
             role,
             boundAgent,
             body,
-            { isTaskWakeable: (name) => !!waker?.isTaskWakeable(name) },
+            {
+              isTaskWakeable: (name, capabilityScope) => !!waker?.isTaskWakeable(name) ||
+                (harnessEnabled && (capabilityScope
+                  ? harness.isTaskWakeableFor(name, capabilityScope)
+                  : harness.isTaskWakeable(name))),
+            },
           ))
+        } catch (error) {
+          if (error.status && error.code) throw new RumeError(error.message, error.status, error.code)
+          throw error
+        }
+      }
+      case '/api/harness': {
+        requireAny()
+        if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {
+          throw new RumeError('Use the loopback harness service.', 403, 'local-required')
+        }
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const body = await readJsonBody(req)
+        const actor = role === 'owner' ? 'owner' : boundAgent
+        const action = String(body.action || '')
+        const ownerActions = new Set(['register', 'list', 'rotate', 'revoke', 'pause', 'resume', 'capabilities'])
+        const agentActions = new Set(['challenge', 'connect', 'heartbeat', 'poll', 'ack', 'start', 'complete', 'fail'])
+        try {
+          if (ownerActions.has(action)) {
+            if (role !== 'owner') throw new RumeError('Owner access is required.', 403, 'owner-required')
+            if (action === 'register') return sendJson(res, 200, harness.register(body))
+            if (action === 'list') return sendJson(res, 200, harness.listConnectors())
+            if (action === 'rotate') return sendJson(res, 200, harness.rotate(body))
+            if (action === 'revoke') return sendJson(res, 200, harness.revoke(body))
+            if (action === 'pause') return sendJson(res, 200, harness.setPaused({ connectorId: body.connectorId, paused: true }))
+            if (action === 'resume') return sendJson(res, 200, harness.setPaused({ connectorId: body.connectorId, paused: false }))
+            if (action === 'capabilities') return sendJson(res, 200, harness.setCapabilities(body))
+          }
+          if (agentActions.has(action)) {
+            if (role !== 'agent' || !actor) throw new RumeError('A per-agent key is required.', 403, 'bound-key-required')
+            if (action === 'challenge') return sendJson(res, 200, harness.issueChallenge({ ...body, actor }))
+            if (action === 'connect') return sendJson(res, 200, harness.connect({ ...body, actor }))
+            if (action === 'heartbeat') return sendJson(res, 200, harness.heartbeat({ ...body, actor }))
+            if (action === 'poll') return sendJson(res, 200, await harness.poll({ ...body, actor }))
+            if (action === 'ack') return sendJson(res, 200, await harness.ack({ ...body, actor }))
+            if (action === 'start') return sendJson(res, 200, await harness.start({ ...body, actor }))
+            if (action === 'complete') return sendJson(res, 200, await harness.reportResult({ ...body, actor }))
+            if (action === 'fail') return sendJson(res, 200, await harness.reportFailure({ ...body, actor }))
+          }
+          throw new RumeError('Unknown harness action.', 400, 'invalid-harness-action')
         } catch (error) {
           if (error.status && error.code) throw new RumeError(error.message, error.status, error.code)
           throw error
@@ -713,7 +773,7 @@ export async function startRumeServer(options = {}) {
         if (method !== 'GET') return methodNotAllowed('GET')
         requireOwner()
         store.reconcileTasks()
-        return sendJson(res, 200, store.state({ version, startedAt }))
+        return sendJson(res, 200, store.state({ version, startedAt, harness: harnessEnabled ? harness.publicState() : null }))
       }
       case '/api/events': {
         if (method !== 'GET') return methodNotAllowed('GET')
@@ -1164,6 +1224,7 @@ export async function startRumeServer(options = {}) {
     if (closing) return closing
     closing = new Promise((resolve) => {
       waker?.close()
+      harness.close()
       clearInterval(deadlines)
       clearInterval(sessionSweep)
       for (const session of mcpSessions.values()) session.bridge.close()
@@ -1195,7 +1256,7 @@ export async function startRumeServer(options = {}) {
     return closing
   }
 
-  return { server, store, waker, host: bindHost, port: actualPort, url, version, startedAt, instanceId, close }
+  return { server, store, waker, harness, host: bindHost, port: actualPort, url, version, startedAt, instanceId, close }
 }
 
 export { CSP }

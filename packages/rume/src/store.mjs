@@ -144,6 +144,11 @@ export function createEmptyData(nowIso) {
     pairLog: [],
     agentDeliveryLog: [],
     wakeEvents: [],
+    harnessConnectors: [],
+    harnessEvents: [],
+    harnessDeliveries: [],
+    harnessChallenges: [],
+    harnessSeq: 0,
     meter: normalizeMeter(null, nowIso),
   }
 }
@@ -264,6 +269,10 @@ const DATA_COLLECTIONS = {
   pairLog: 'array',
   agentDeliveryLog: 'array',
   wakeEvents: 'array',
+  harnessConnectors: 'array',
+  harnessEvents: 'array',
+  harnessDeliveries: 'array',
+  harnessChallenges: 'array',
   meter: 'object',
 }
 
@@ -400,6 +409,7 @@ export class RumeStore {
       pairLog: [],
       agentDeliveryLog: [],
       wakeEvents: [],
+      harnessSeq: 0,
       meter: normalizeMeter(raw.meter, nowIso),
     }
     if (raw.agents && typeof raw.agents === 'object' && !Array.isArray(raw.agents)) {
@@ -474,10 +484,38 @@ export class RumeStore {
         }
       }
       data.wakeEvents.sort((a, b) => a.at - b.at)
-      const cutoff = Date.now() - 31 * 24 * 60 * 60 * 1000
+      const cutoff = this.now() - 31 * 24 * 60 * 60 * 1000
       data.wakeEvents = data.wakeEvents
         .filter((entry) => entry && Number.isFinite(entry.at) && entry.at >= cutoff)
         .slice(-10000)
+    }
+    for (const key of ['harnessConnectors', 'harnessEvents', 'harnessDeliveries', 'harnessChallenges']) {
+      if (raw[key] !== undefined) {
+        if (!Array.isArray(raw[key])) throw new Error(`Invalid harness ${key} storage.`)
+        data[key] = raw[key].filter(entry => entry && typeof entry === 'object')
+      }
+    }
+    if (raw.harnessSeq !== undefined) {
+      if (!Number.isSafeInteger(raw.harnessSeq) || raw.harnessSeq < 0) throw new Error('Invalid harness sequence.')
+      data.harnessSeq = raw.harnessSeq
+    }
+    for (const connector of data.harnessConnectors) {
+      if (typeof connector.id !== 'string' || typeof connector.agent !== 'string' ||
+          typeof connector.secretVerifier !== 'string' || !connector.secretVerifier || !Array.isArray(connector.capabilities)) {
+        throw new Error('Invalid harness connector record.')
+      }
+    }
+    for (const event of data.harnessEvents) {
+      if (typeof event.id !== 'string' || !Number.isSafeInteger(event.seq) ||
+          typeof event.connectorId !== 'string' || typeof event.taskId !== 'string') {
+        throw new Error('Invalid harness event record.')
+      }
+    }
+    for (const delivery of data.harnessDeliveries) {
+      if (typeof delivery.id !== 'string' || typeof delivery.eventId !== 'string' ||
+          typeof delivery.taskId !== 'string' || typeof delivery.connectorId !== 'string') {
+        throw new Error('Invalid harness delivery record.')
+      }
     }
     return data
   }
@@ -1806,6 +1844,7 @@ export class RumeStore {
         startedAt: serverInfo.startedAt || null,
         onlineWindowMs: this.onlineWindowMs,
       },
+      ...(serverInfo.harness ? { harness: serverInfo.harness } : {}),
     }
   }
 

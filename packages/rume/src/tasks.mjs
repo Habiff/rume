@@ -74,7 +74,7 @@ function normalizeCapabilities(value) {
   return out
 }
 
-function publicTask(task) {
+export function publicTask(task) {
   return {
     id: task.id,
     sender: task.sender,
@@ -160,9 +160,13 @@ export function normalizeTask(raw) {
       text(raw.resultMessageId) !== (raw.resultMessageId || null) ||
       text(raw.approval.approvedAt) !== (raw.approval.approvedAt || null) ||
       text(raw.approval.approvedBy) !== (raw.approval.approvedBy || null)) return null
-  if ((raw.state === 'completed' && (raw.result === null || !validObject(raw.result))) ||
-      (raw.state === 'failed' && (raw.failure === null || !validObject(raw.failure))) ||
-      !validObject(raw.result) || !validObject(raw.failure)) return null
+  if (raw.state === 'completed' && (raw.result === null || !validObject(raw.result))) return null
+  if (raw.state === 'failed') {
+    const emptyFailure = raw.failure && typeof raw.failure === 'object' && !Array.isArray(raw.failure) && Object.keys(raw.failure).length === 0
+    if (raw.failure === null || (!validObject(raw.failure) && !emptyFailure)) return null
+  }
+  if (raw.state !== 'failed' && !validObject(raw.failure)) return null
+  if (raw.state !== 'completed' && !validObject(raw.result)) return null
   const late = raw.lateResult ?? null
   if (late !== null && (!validObject(late) || !validObject(late.result))) return null
   if (late && late.failure !== undefined && !validObject(late.failure)) return null
@@ -184,7 +188,7 @@ export function normalizeTask(raw) {
     failed: ['deliveredAt', 'acknowledgedAt', 'failedAt'],
     cancelled: ['cancelledAt'],
     expired: ['expiredAt'],
-    unknown: ['deliveredAt', 'acknowledgedAt', 'unknownAt'],
+    unknown: ['unknownAt'],
   }
   for (const field of requiredByState[raw.state]) {
     if (!raw[field]) return null
@@ -603,6 +607,7 @@ export function retryTask(data, id, { actor, role = 'agent', now = Date.now(), a
   task.unknownAt = null
   task.wakeAttempts = 0
   task.lastWakeAttemptAt = null
+  task.nativeEventId = null
   task.approval = { state: task.approvalRequired ? 'pending' : 'not-required', fingerprint: envelope(task), approvedAt: null, approvedBy: null }
   transition(task, 'queued', actor || 'owner', new Date(now).toISOString(), 'retry attempt ' + task.attempt)
   return { task: publicTask(task), changed: true }

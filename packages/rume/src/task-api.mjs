@@ -6,7 +6,7 @@ export function taskRequest(store, keys, grants, role, actor, body, { isTaskWake
   const owner = role === 'owner'
   if (!owner && !actor) throw new RumeError('A per-agent key is required.', 403, 'bound-key-required')
   const access = { actor: owner ? 'owner' : actor, role }
-  const active = name => keys.has(name)
+  const active = name => keys.has(name) && !store.data.agents?.[name]?.archived
   const scopes = name => active(name) ? ['receipt.sum', 'review'].filter(scope => {
     const allowedScopes = Object.hasOwn(grants, name) ? grants[name] : ['receipt.sum']
     return Array.isArray(allowedScopes) && allowedScopes.includes(scope)
@@ -40,7 +40,7 @@ export function taskRequest(store, keys, grants, role, actor, body, { isTaskWake
       throw new RumeError('Unknown target or unauthorized scope.', 403, 'scope-forbidden')
     }
     const result = store.createTask(body, { sender: actor, role })
-    const wakeable = !result.duplicate && !!isTaskWakeable(recipient)
+    const wakeable = !result.duplicate && !!isTaskWakeable(recipient, result.task.capabilityScope)
     return {
       ...result,
       wake: {

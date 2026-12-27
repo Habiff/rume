@@ -342,6 +342,7 @@ export function createWaker({
     if (store?.data?.settings?.paused) return null
     const agent = agentOf(name)
     if (!agent || agent.archived) return null
+    if (store.data.harnessConnectors?.some(connector => connector.agent === name && connector.state !== 'revoked')) return null
     return targetFor(name)
   }
 
@@ -378,7 +379,7 @@ export function createWaker({
     if ((task.wakeAttempts || 0) >= maxAttempts) return
     const target = taskTargetFor(task.recipient)
     if (!target) return
-    const now = Date.now()
+    const now = typeof store?.now === 'function' ? store.now() : Date.now()
     const recent = (history.get(task.recipient) || []).filter((t) => now - t < windowMs)
     if (recent.length >= maxWakes) {
       noteWake(task.recipient, 'task wake skipped: wake limit reached')
@@ -835,7 +836,8 @@ export function createWaker({
 
   function sweep() {
     const { graceMs } = settings()
-    const cutoff = Date.now() - graceMs
+    const now = typeof store?.now === 'function' ? store.now() : Date.now()
+    const cutoff = now - graceMs
     const names = new Set([...Object.keys(readConfig().agents), ...Object.keys(store.data.agents)])
     for (const name of names) {
       const mode = modeFor(name)

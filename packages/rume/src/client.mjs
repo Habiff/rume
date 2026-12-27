@@ -210,6 +210,14 @@ export class RumeClient {
     return this.request('GET', '/api/channels', { auth })
   }
 
+  async harness(action, payload = {}) {
+    return this.request('POST', '/api/harness', { body: { action, ...payload }, auth: 'agent', timeoutMs: 30000 })
+  }
+
+  async harnessOwner(action, payload = {}) {
+    return this.request('POST', '/api/harness', { body: { action, ...payload }, auth: 'owner', timeoutMs: 10000 })
+  }
+
   task(body, auth = 'agent') {
     return this.request('POST', '/api/tasks', { body, auth })
   }

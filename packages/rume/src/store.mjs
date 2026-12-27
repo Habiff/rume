@@ -5,6 +5,27 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFil
 import { dirname } from 'node:path'
 import { SERVICE, validateAgentName, validateChannelName } from './config.mjs'
 import { answerFromRume, normalizeMeter, recordMeter, splitMoney, splitUsage } from './delivery.mjs'
+import {
+  acknowledgeTask as transitionAcknowledgeTask,
+  approveTask as transitionApproveTask,
+  cancelTask as transitionCancelTask,
+  completeTask as transitionCompleteTask,
+  createTask as createTaskRecord,
+  denyTask as transitionDenyTask,
+  expireTask as transitionExpireTask,
+  failTask as transitionFailTask,
+  getTask as getTaskRecord,
+  listTasks as listTaskRecords,
+  markTaskDelivered as transitionMarkTaskDelivered,
+  markTaskUnknown as transitionMarkTaskUnknown,
+  normalizeTask,
+  reconcileTasks as reconcileTaskRecords,
+  retryTask as transitionRetryTask,
+  startTask as transitionStartTask,
+  takeTasks as takeTaskRecords,
+  taskApprovalFingerprint,
+  taskStats,
+} from './tasks.mjs'
 
 export const DATA_VERSION = 1
 export const MAX_TEXT = 8000
@@ -119,6 +140,7 @@ export function createEmptyData(nowIso) {
     channels: [{ name: 'general', topic: GENERAL_TOPIC, createdAt: nowIso }],
     messages: [],
     deliveries: [],
+    tasks: [],
     pairLog: [],
     agentDeliveryLog: [],
     wakeEvents: [],
@@ -238,6 +260,7 @@ const DATA_COLLECTIONS = {
   channels: 'array',
   messages: 'array',
   deliveries: 'array',
+  tasks: 'array',
   pairLog: 'array',
   agentDeliveryLog: 'array',
   wakeEvents: 'array',
@@ -372,6 +395,7 @@ export class RumeStore {
       channels: [],
       messages: [],
       deliveries: [],
+      tasks: [],
       pairLog: [],
       agentDeliveryLog: [],
       wakeEvents: [],
@@ -408,6 +432,15 @@ export class RumeStore {
       for (const d of raw.deliveries) {
         const delivery = normalizeDelivery(d)
         if (delivery) data.deliveries.push(delivery)
+      }
+    }
+    if (Array.isArray(raw.tasks)) {
+      const seenTasks = new Set()
+      for (const rawTask of raw.tasks) {
+        const task = normalizeTask(rawTask)
+        if (!task || seenTasks.has(task.id)) continue
+        seenTasks.add(task.id)
+        data.tasks.push(task)
       }
     }
     if (Array.isArray(raw.pairLog)) {
@@ -1084,6 +1117,33 @@ export class RumeStore {
     }
     this.data.messages.push(message)
     this.data.deliveries.push(...deliveries)
+    // A reply from the addressed receiver is the authenticated result for a
+    // durable task. Transport delivery alone never completes a task.
+    if (replyTarget && authorRole === 'agent') {
+      const task = this.data.tasks.find((entry) => entry.messageId === replyTarget.id && entry.recipient === authorName)
+      if (task && !['completed', 'cancelled', 'expired'].includes(task.state)) {
+        task.resultMessageId = id
+        try {
+          const completed = transitionCompleteTask(this.data, task.id, {
+            actor: authorName,
+            correlationId: task.correlationId,
+            attemptId: task.attemptId,
+            result: {
+              messageId: id,
+              text: rawText,
+              author: authorName,
+              deliveredAt: nowIso,
+            },
+            now: nowMs,
+          })
+          if (completed.changed) task.result = completed.task.result
+        } catch (error) {
+          task.failure = { code: error.code || 'result-not-accepted', message: error.message }
+        }
+      } else if (task && task.state === 'cancelled') {
+        task.lateResult = { messageId: id, text: rawText, author: authorName, receivedAt: nowIso }
+      }
+    }
     if (authorRole === 'agent' && !paused) {
       for (const delivery of deliveries) {
         this.data.pairLog.push({ pair: [authorName, delivery.recipient].sort().join('|'), at: nowMs })
@@ -1346,6 +1406,25 @@ export class RumeStore {
       }
       const parent = message.replyTo ? byId.get(message.replyTo) : null
       const root = byId.get(message.threadId) || message
+      const task = this.data.tasks.find((entry) => entry.messageId === message.id && entry.recipient === name)
+      if (task) {
+        if (task.approvalRequired && task.approval?.state !== 'approved') {
+          delivery.state = 'blocked'
+          delivery.reason = 'approval-required'
+          continue
+        }
+        if (!['queued', 'delivered', 'acknowledged', 'running'].includes(task.state)) {
+          delivery.state = 'cancelled'
+          delivery.reason = 'task-' + task.state
+          continue
+        }
+        task.deliveryId = delivery.id
+        if (task.state === 'queued') {
+          task.state = 'delivered'
+          task.deliveredAt = nowIso
+          task.timeline.push({ at: nowIso, state: 'delivered', actor: name, attempt: task.attempt, note: 'transport delivery; not execution', attemptId: task.attemptId })
+        }
+      }
       messages.push({
         deliveryId: delivery.id,
         id: message.id,
@@ -1359,6 +1438,18 @@ export class RumeStore {
         replyTo: message.replyTo || null,
         replyToAuthor: parent ? parent.author : null,
         resolved: !!root.resolved,
+        ...(task ? {
+          taskId: task.id,
+          taskAttempt: task.attempt,
+          taskAttemptId: task.attemptId,
+          correlationId: task.correlationId,
+          capabilityScope: [...task.capabilityScope],
+          payload: task.payload,
+          taskState: task.state,
+          expiresAt: task.expiresAt,
+          approvalRequired: !!task.approvalRequired,
+          approvalState: task.approval?.state || 'not-required',
+        } : {}),
       })
     }
     agent.lastSeen = nowIso
@@ -1441,6 +1532,170 @@ export class RumeStore {
       result = this.takeQueued(name, max)
     }
     return result
+  }
+
+  // -------------------------------------------------------------------------
+  // Durable tasks
+  // -------------------------------------------------------------------------
+
+  createTask(input = {}, { sender = '', role = 'agent' } = {}) {
+    const result = createTaskRecord(this.data, input, { now: this.now(), sender, role })
+    if (!result.duplicate) this.touch()
+    return result
+  }
+
+  createTaskDelivery(input = {}, options = {}) {
+    const result = this.createTask(input, options)
+    const task = result.task
+    if (!task || result.duplicate && task.messageId) {
+      return { ...result, message: task?.messageId ? this.data.messages.find((m) => m.id === task.messageId) || null : null, deliveries: [] }
+    }
+    const authorRole = options.role === 'owner' ? 'owner' : 'agent'
+    const sender = task.sender
+    const payload = task.payload || {}
+    const text = typeof payload.text === 'string' && payload.text.trim()
+      ? payload.text.trim().slice(0, MAX_TEXT)
+      : ('Task ' + task.id + ': ' + (task.capabilityScope.join(', ') || 'task'))
+    if (!task.messageId) {
+      const messageResult = this.sendMessage({
+        text,
+        channel: typeof payload.channel === 'string' ? payload.channel : undefined,
+        to: [task.recipient],
+        authorRole,
+        from: sender,
+      })
+      task.messageId = messageResult.message.id
+      task.deliveryId = messageResult.deliveries[0]?.id || null
+      if (task.approvalRequired && task.approval.state !== 'approved') {
+        for (const delivery of messageResult.deliveries) {
+          delivery.state = 'blocked'
+          delivery.reason = 'approval-required'
+        }
+      }
+      this.touch()
+      return { ...result, task, message: messageResult.message, deliveries: messageResult.deliveries, blocked: messageResult.blocked, notWakeable: messageResult.notWakeable }
+    }
+    return result
+  }
+
+
+  listTasks(options = {}) {
+    const result = listTaskRecords(this.data, { ...options, now: this.now() })
+    if (result.tasks.some((task) => task.state === 'expired')) this.touch()
+    return result
+  }
+
+  getTask(id, options = {}) {
+    const result = getTaskRecord(this.data, id, { ...options, now: this.now() })
+    if (result.task.state === 'expired') this.touch()
+    return result
+  }
+
+  markTaskDelivered(id, options = {}) {
+    const result = transitionMarkTaskDelivered(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  takeTasks(options = {}) {
+    const result = takeTaskRecords(this.data, { ...options, now: this.now() })
+    if (result.count) this.touch()
+    return result
+  }
+
+  acknowledgeTask(id, options = {}) {
+    const result = transitionAcknowledgeTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  startTask(id, options = {}) {
+    const result = transitionStartTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  completeTask(id, options = {}) {
+    const result = transitionCompleteTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  failTask(id, options = {}) {
+    const result = transitionFailTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  cancelTask(id, options = {}) {
+    const result = transitionCancelTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  retryTask(id, options = {}) {
+    const result = transitionRetryTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  approveTask(id, options = {}) {
+    const result = transitionApproveTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  denyTask(id, options = {}) {
+    const result = transitionDenyTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  markTaskUnknown(id, options = {}) {
+    const result = transitionMarkTaskUnknown(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  expireTask(id, options = {}) {
+    const result = transitionExpireTask(this.data, id, { ...options, now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  taskApprovalFingerprint(id) {
+    return taskApprovalFingerprint(this.data, id)
+  }
+
+  reconcileTasks() {
+    const result = reconcileTaskRecords(this.data, { now: this.now() })
+    if (result.changed) this.touch()
+    return result
+  }
+
+  taskStats() {
+    return taskStats(this.data)
+  }
+
+  taskById(id) {
+    return (this.data.tasks || []).find((task) => task.id === id) || null
+  }
+
+  syncTaskDelivery(task) {
+    if (!task?.messageId) return
+    const delivery = this.data.deliveries.find((entry) => entry.id === task.deliveryId)
+      || this.data.deliveries.find((entry) => entry.messageId === task.messageId && entry.recipient === task.recipient)
+    if (!delivery) return
+    task.deliveryId = delivery.id
+    if (task.state === 'queued' && delivery.state === 'delivered') {
+      task.state = 'delivered'
+      task.deliveredAt = delivery.deliveredAt || this.iso()
+    }
+    if (delivery.state === 'cancelled' && !['completed', 'cancelled', 'expired'].includes(task.state)) {
+      task.state = 'cancelled'
+      task.cancelledAt = this.iso()
+      task.failure = { code: delivery.reason || 'delivery-cancelled', message: 'Delivery was cancelled before receiver completion.' }
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1577,6 +1832,8 @@ export class RumeStore {
       agents: this.sortedAgents(at).map((agent) => this.publicAgent(agent, { at })),
       messages: this.data.messages,
       deliveries: this.data.deliveries,
+      tasks: this.data.tasks,
+      taskStats: this.taskStats(),
       meter: this.data.meter,
       seq: this.seq,
       server: {
@@ -1607,6 +1864,7 @@ export class RumeStore {
         total: this.data.messages.length,
         threads: this.data.messages.filter((m) => !m.replyTo).length,
       },
+      tasks: this.taskStats(),
       startedAt,
       uptimeSec,
     }

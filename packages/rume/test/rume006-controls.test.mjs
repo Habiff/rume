@@ -8,7 +8,7 @@
 // No live providers, no real remote endpoints, no secrets, no spend.
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -197,7 +197,7 @@ test('R6-01/R6-02 scoped onboarding, auth denial, and MCP session isolation', as
     )
     assert.equal(sharedCrossDel.status, 403)
     const stillAlive = await alphaMcp.toolCall(3, 'rume_whoami', {})
-    assert.equal(stillAlive.payload?.name, 'alpha')
+    assert.equal(stillAlive.payload?.agent?.name, 'alpha')
   } finally {
     await ctx.close()
   }
@@ -213,7 +213,7 @@ test('R6-02B/R6-02C/R6-03 read boundaries, channel/privacy semantics, and untrus
     assert.equal((await ctx.agent('POST', '/api/channels', { name: 'ops', topic: 'Ops' }, KEY_ALPHA)).status, 403)
     const ch = await ctx.owner('POST', '/api/channels', { name: 'ops', topic: 'Ops room' })
     assert.equal(ch.status, 200)
-    assert.equal((await ctx.owner('POST', '/api/channels', { name: 'ops', topic: 'Dup' })).status, 400)
+    assert.equal((await ctx.owner('POST', '/api/channels', { name: 'ops', topic: 'Dup' })).status, 409)
     assert.equal((await ctx.owner('POST', '/api/channels', { name: 'bad channel!', topic: 'Invalid' })).status, 400)
     assert.equal((await ctx.owner('POST', '/api/messages', { channel: 'missing-ch', text: 'hi' })).json?.code, 'unknown-channel')
 
@@ -273,6 +273,8 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     agentDeliveryLimit: 3,
     agentKeys: { alpha: KEY_ALPHA, worker: KEY_WORKER, beta: KEY_BETA },
   })
+  // Verify the server forwards the supported store rate-limit boundary.
+  assert.equal(ctx.server.store.agentDeliveryLimit, 3)
   try {
     await ctx.register('alpha', KEY_ALPHA)
     await ctx.register('worker', KEY_WORKER)
@@ -586,12 +588,67 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(finalStatus.json.replies[0].text, rNonce)
     assert.equal(correlation.length, 2)
     const evidenceDir = process.env.RUME006_EVIDENCE_DIR || '/tmp/rume006-evidence'
-    mkdirSync(evidenceDir, { recursive: true })
+    const correlationDir = process.env.RUME006_CORRELATION_OUT || evidenceDir
+    mkdirSync(correlationDir, { recursive: true })
+    const correlationPath = process.env.RUME006_CORRELATION_PATH || join(correlationDir, 'correlation.jsonl')
     writeFileSync(
-      `${evidenceDir}/correlation.jsonl`,
+      correlationPath,
       correlation.map((entry) => JSON.stringify(entry)).join('\n') + '\n',
       'utf8',
     )
+
+    // Read the durable artifact back and prove it is sanitized and complete.
+    const rawCorrelation = readFileSync(correlationPath, 'utf8')
+    const rows = rawCorrelation.trim().split('\n').map((line) => JSON.parse(line))
+    const required = [
+      'jobId',
+      'questionNonce',
+      'resultNonce',
+      'questionId',
+      'threadId',
+      'deliveryIds',
+      'resultMessageId',
+      'wakeEventIds',
+      'stage',
+      'observedAt',
+    ]
+    assert.equal(rows.length, 2)
+    for (const row of rows) {
+      assert.deepEqual(Object.keys(row).sort(), [...required].sort())
+      assert.equal(row.jobId, JOB_ID)
+      assert.ok(row.questionId)
+      assert.ok(row.threadId)
+      assert.ok(Array.isArray(row.deliveryIds))
+      assert.ok(Array.isArray(row.wakeEventIds))
+      assert.ok(!Number.isNaN(Date.parse(row.observedAt)))
+    }
+    const eventAck = rows.find((row) => row.stage === 'EVENT_ACK')
+    const resultDone = rows.find((row) => row.stage === 'RESULT_COMPLETE')
+    assert.ok(eventAck)
+    assert.equal(eventAck.questionNonce, 'r6-14-question-nonce')
+    assert.equal(eventAck.questionId, hqId)
+    assert.equal(eventAck.threadId, htId)
+    assert.deepEqual(eventAck.deliveryIds, [hdId])
+    assert.equal(eventAck.resultNonce, null)
+    assert.equal(eventAck.resultMessageId, null)
+    assert.deepEqual(eventAck.wakeEventIds, [hqId])
+    assert.ok(resultDone)
+    assert.equal(resultDone.questionNonce, qNonce)
+    assert.equal(resultDone.resultNonce, rNonce)
+    assert.equal(resultDone.questionId, Q)
+    assert.equal(resultDone.threadId, T)
+    assert.deepEqual(resultDone.deliveryIds, [D0])
+    assert.equal(resultDone.resultMessageId, A)
+    assert.deepEqual(resultDone.wakeEventIds, [])
+    assert.equal(finalStatus.json.message.id, resultDone.questionId)
+    assert.equal(finalStatus.json.message.threadId, resultDone.threadId)
+    assert.equal(finalStatus.json.replies[0].id, resultDone.resultMessageId)
+    assert.equal(finalStatus.json.replies[0].text, resultDone.resultNonce)
+    for (const secret of [OWNER_TOKEN, KEY_WORKER, KEY_ALPHA, KEY_BETA, KEY_BYSTANDER, SHARED_KEY]) {
+      assert.equal(rawCorrelation.includes(secret), false)
+    }
+    console.log(`CORRELATION_JSONL=${correlationPath}`)
+    console.log(rawCorrelation.trim())
   } finally {
     await ctx.close()
     rmSync(dir, { recursive: true, force: true })

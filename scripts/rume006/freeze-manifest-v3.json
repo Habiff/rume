@@ -1,0 +1,121 @@
+{
+  "schema": "rume006-correlation-freeze-manifest/v3",
+  "status": "HELD_PRE_ADMISSION_PROBE_REVIEW_REQUIRED",
+  "createdAt": "2026-12-27T07:26:00Z",
+  "repository": "gitea-ohio:Habiff/rume.git",
+  "branch": "feat/rume006-consolidated-20261227",
+  "base": {
+    "commit": "1d9697583273cdb8d34f3f854482ec12a32fcd08",
+    "tree": "2181ce3c207d9bb8d9eea62ac71223db7d0f3980",
+    "note": "v2 failed before tests because its run-gate required parent history in a managed shallow clone. This v3 removes that dependency, forwards the rate-limit settings, corrects the control assertions, and adds durable correlation evidence controls."
+  },
+  "rollback": {
+    "commit": "1d9697583273cdb8d34f3f854482ec12a32fcd08",
+    "tree": "2181ce3c207d9bb8d9eea62ac71223db7d0f3980"
+  },
+  "rume005Base": {
+    "commit": "4b186ef4a15b279a742f13fb246256e1456d9f25",
+    "tree": "2f602376cef6743d4cce441114b9d6d59051f07f"
+  },
+  "candidate": {
+    "commit": null,
+    "tree": null,
+    "note": "No admission has occurred. Exact final candidate commit/tree is recorded in E:/agent-sync/reports/rume-rume006-20261227/consolidated-freeze.json and verified on private Gitea and the AWS mirror."
+  },
+  "admission": {
+    "held": true,
+    "submittedByThisThread": false,
+    "reason": "Probe must accept the exact corrected freeze and Mofongo must recheck 0/0/0 before admission.",
+    "doNotReplay": "Existing v2 job 9770a318-75d1-49fa-8f4f-d826ff6304a0 is terminal Failed and must not be replayed by this task."
+  },
+  "correlationContract": {
+    "beginMarker": "RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C",
+    "endMarker": "RUME006_CORRELATION_JSONL_END_V3_6C4E478C",
+    "managerLogOrder": "G0, source/hash checks, behavior controls, independent readback, compact totals/audit/static/package, marked JSONL, EVIDENCE/END",
+    "jsonlProducers": "rume006-controls.test.mjs writes correlation.jsonl; verify-correlation.mjs independently validates and copies it; run-gate.sh prints it between unique LF-delimited marker lines after the test process exits.",
+    "inLaneReadback": "Separate Node process checks schema, required fields, stage semantics, nonces, sanitization, bytes and SHA-256, then writes correlation.raw.jsonl and reads it back byte-for-byte.",
+    "offlineExtraction": "extract-correlation.mjs slices exact bytes between unique marker lines without trim/split/newline conversion and requires length and SHA-256 equality with the in-lane readback.",
+    "markerLinesExcludedFromJsonl": true,
+    "preservedArtifacts": [
+      "raw JSONL bytes/SHA",
+      "manager-log extraction bytes/SHA",
+      "exact extraction command/method",
+      "in-lane readback bytes/SHA",
+      "source-vs-extraction-vs-readback equality assertion"
+    ],
+    "syntheticOnly": true,
+    "liveProvider": false,
+    "liveRemoteEndpoint": false,
+    "realModelCalls": false
+  },
+  "offlineProof": {
+    "path": "E:/agent-sync/reports/rume-rume006-20261227/correlation-freeze-v3/offline-proof-final",
+    "selftest": "E:/agent-sync/reports/rume-rume006-20261227/correlation-freeze-v3/offline-proof-final/selftest-result.json",
+    "extractionReceipt": "E:/agent-sync/reports/rume-rume006-20261227/correlation-freeze-v3/offline-proof-final/extracted-result/correlation-extraction-receipt.json",
+    "managerLogSampleBytes": 2217,
+    "managerLogSampleSha256": "215c301421d2000a6443a48a856ead4f3fbd47dcdc5f6b3c8ef5ffb7b6e29346",
+    "sourceRawJsonlBytes": 804,
+    "sourceRawJsonlSha256": "8bc17fb286c2b7551dfbc89f7e8473bef1613587a061a5ff0dd4dbc74974e526",
+    "managerExtractionBytes": 804,
+    "managerExtractionSha256": "8bc17fb286c2b7551dfbc89f7e8473bef1613587a061a5ff0dd4dbc74974e526",
+    "inLaneReadbackBytes": 804,
+    "inLaneReadbackSha256": "8bc17fb286c2b7551dfbc89f7e8473bef1613587a061a5ff0dd4dbc74974e526",
+    "sourceEqualsManagerExtractionEqualsRawCopy": true,
+    "extractedBytesEqualInLaneBytes": true,
+    "markerLinesExcluded": true,
+    "negativeControls": [
+      "missing END marker rejected",
+      "duplicate BEGIN marker rejected",
+      "stale readback SHA-256 rejected",
+      "altered payload bytes rejected"
+    ]
+  },
+  "g0Preserved": "echo G0_NOOP_STOP_DRAIN_BEGIN; bounded sleep/TERM; echo G0_NOOP_STOP_DRAIN=OK wait_rc=$g0rc; failure exit 90",
+  "controlsPreserved": "RUME-004 durable structured to, RUME-005 dedupe/NOT_WAKEABLE, F1 indirect default/thread warnings, F2 blocked no-false-queued wording, auth/read/privacy boundaries, pause/resolve, reconnect, long-poll bystander isolation, blind retry non-idempotency, webhook ACK vs result, terminal reconciliation, source/hash checks, npm test, audit, typecheck, build, static, package evidence",
+  "packageEvidencePreserved": "pack-evidence.mjs prints VER/STB byte counts and SHA-256 plus META clean/dirty/sha/tree/version/versionMatches; compact output now precedes marked JSONL to avoid losing it at the manager 2,500-character boundary",
+  "shallowCloneCorrection": "Exact HEAD and tree are still mandatory. Parent existence is not asserted in the managed shallow clone; parent 4b186ef4 is recorded in this manifest and verified locally before freeze.",
+  "changedFileMeasuredHashes": {
+    "packages/rume/test/rume006-controls.test.mjs": {
+      "bytes": 27313,
+      "sha256": "813c710e684751dea362fcb7db86ee04744ece52f8069bdbe85fc69705d5b308"
+    },
+    "packages/rume/test/rume006-harness.test.mjs": {
+      "bytes": 9370,
+      "sha256": "95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c"
+    },
+    "scripts/rume006/rume004.patch": {
+      "bytes": 7772,
+      "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
+    },
+    "scripts/rume006/run-gate.sh": {
+      "bytes": 6120,
+      "sha256": "24e3595a8607ef903f6c490ccb5cdbbb69ef6421603deb176a05136888dd710f"
+    },
+    "scripts/rume006/correlation-evidence.mjs": {
+      "bytes": 3964,
+      "sha256": "e2e4407558d1c08486e074b7f18d167716df06906df3a6198adafe09bbbb6fc3"
+    },
+    "scripts/rume006/verify-correlation.mjs": {
+      "bytes": 1333,
+      "sha256": "ffc2c5346835c5d52e5ff8c68a3380dfcc2c9750308372649f0f3d1cc39c3de4"
+    },
+    "scripts/rume006/extract-correlation.mjs": {
+      "bytes": 4336,
+      "sha256": "0125e6494030e96aa7128714aef19ca0b3c5d24932f8c2dc4735c6178c7037e1"
+    },
+    "scripts/rume006/selftest-correlation-extraction.mjs": {
+      "bytes": 7355,
+      "sha256": "b695d49a8351d4a12a7d3e84f45c971dcf4298be3ba6420a25fa3553ba6b1e35"
+    },
+    "scripts/rume006/pack-evidence.mjs": {
+      "bytes": 800,
+      "sha256": "0fc0a246869760c9ea6cef70d426260a56f415fb40a4bd418aa763bcc51f0093"
+    }
+  },
+  "runtimeStatus": "NOT TESTED on AWS; local scratch only 3/3 frozen harness and 4/4 controls. Offline extraction proof passed.",
+  "remainingGates": [
+    "Probe independently accepts exact v3 candidate SHA/tree and evidence controls",
+    "Mofongo rechecks live Build Box 0/0/0 and explicitly authorizes one job",
+    "Only then admit the v3 launcher, track that same job to terminal, preserve manager evidence and verify lane release"
+  ]
+}

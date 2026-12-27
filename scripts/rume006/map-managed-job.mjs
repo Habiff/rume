@@ -72,7 +72,7 @@ const chain = verifyManagerChain({
   extractionPath: managerExtraction.path,
   expectedJobId: syntheticRunId,
 })
-assert.equal(chain.managerLogSha256, managerLogPreservedSha)
+assert.equal(chain.managerLog.sha256, managerLogPreservedSha)
 
 const mapping = {
   schema: 'rume006-managed-job-mapping/v1',

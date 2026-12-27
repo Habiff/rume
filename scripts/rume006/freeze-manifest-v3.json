@@ -62,6 +62,12 @@
       }
     }
   },
+  "consolidatedMerge": {
+    "commit": "17646e67a5047b0008acbd1e58576faba61aba5c",
+    "tree": "af34b1b9db8377fee3828a4dbe9c3b4b65ba6af6",
+    "firstParent": "cdb5b8748297bc6a11ecda8dfe445c12cca62bee",
+    "secondParent": "2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265"
+  },
   "mergeSecondParent": {
     "commit": "2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265",
     "tree": "8e03c5fd8ac9c4e322ed2f6b80107502a58702db"
@@ -101,7 +107,8 @@
     "exactHeadTreeCleanAndPackageLock": true,
     "final5SourceDeltaPresent": true,
     "final5PreservedBlobs": true,
-    "controlledMergeDeltas": true
+    "controlledMergeDeltas": true,
+    "consolidatedMergeAncestor": "17646e67a5047b0008acbd1e58576faba61aba5c"
   },
   "correlationContract": {
     "beginMarker": "RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C",
@@ -244,20 +251,20 @@
       "sha256": "9a1f6fa2e31289ae98c48df60d8c3dba046ece4213dd2a4fae625a8c6040ac05"
     },
     "scripts/rume006/map-managed-job.mjs": {
-      "bytes": 6011,
-      "sha256": "38b511b1c9d73e430a6c2e4cbec75da24e127dfb5015c179908fd73027f49fd0"
+      "bytes": 6012,
+      "sha256": "ead2d3333886c081b2f25553aacf09670a0eff97ac14b588e7120eebcff5e5ee"
     },
     "scripts/rume006/pack-evidence.mjs": {
-      "bytes": 2177,
-      "sha256": "26942b489ef0cfe8f434984deb0072e829b7a0c43728ad11be8ded98fd2fae48"
+      "bytes": 2218,
+      "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
     },
     "scripts/rume006/generate-manifest.mjs": {
-      "bytes": 7459,
-      "sha256": "e042006d70f0dbdf90c0689044209970f22dafcde634856dfc83de0c4badde84"
+      "bytes": 7795,
+      "sha256": "8b4e51fdc1a1b5d3dd4fafccfaea15b76bfdd35089da993f36a7263f7329faef"
     },
     "scripts/rume006/verify-manifest.mjs": {
-      "bytes": 7107,
-      "sha256": "321d098d88dfb148e50936bd78211c0b679d7844a1a15da5b36ea16f88d51e80"
+      "bytes": 7987,
+      "sha256": "0fbff307046291625d50c609ef65c0ac80b35caf2a11abef1a215b687bfa1c84"
     },
     "scripts/rume006/verify-manager-chain.mjs": {
       "bytes": 3731,

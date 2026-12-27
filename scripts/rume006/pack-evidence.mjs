@@ -16,7 +16,7 @@ const env = {
   HABIFF_RUME_ACCEPTED_SHA: expectedSha,
   HABIFF_RUME_ACCEPTED_TREE: expectedTree,
   HABIFF_RUME_ACCEPTED_MANIFEST_SHA256: expectedManifest,
-  HABIFF_RUME_SOURCE: 'gitea-ohio:Habiff/rume.git@feat/rume006-successor-20261227',
+  HABIFF_RUME_SOURCE: `gitea-ohio:Habiff/rume.git@${process.env.RUME006_REF || 'feat/rume006-final-consolidated-20261227'}`,
 }
 const common = await import(pathToFileURL(resolve('scripts/packaging/common.mjs')).href)
 const result = await common.packNpmPackage('/tmp/rume006-evidence/package', { env, requireClean: true })

@@ -83,6 +83,12 @@ const manifest = {
   },
   parent: final5,
   sourceBase: final5,
+  consolidatedMerge: {
+    commit: '17646e67a5047b0008acbd1e58576faba61aba5c',
+    tree: 'af34b1b9db8377fee3828a4dbe9c3b4b65ba6af6',
+    firstParent: 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee',
+    secondParent: '2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265',
+  },
   mergeSecondParent: {
     commit: '2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265',
     tree: '8e03c5fd8ac9c4e322ed2f6b80107502a58702db',
@@ -119,6 +125,7 @@ const manifest = {
     final5SourceDeltaPresent: true,
     final5PreservedBlobs: true,
     controlledMergeDeltas: true,
+    consolidatedMergeAncestor: '17646e67a5047b0008acbd1e58576faba61aba5c',
   },
   correlationContract: {
     beginMarker: 'RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C',

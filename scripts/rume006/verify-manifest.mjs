@@ -28,6 +28,10 @@ assert.equal(manifest.parent?.commit, 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee'
 assert.equal(manifest.parent?.tree, '7d48fe691bdf00592c056c6333494530fd99c987')
 assert.equal(manifest.sourceBase?.commit, 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee')
 assert.equal(manifest.sourceBase?.tree, '7d48fe691bdf00592c056c6333494530fd99c987')
+assert.equal(manifest.consolidatedMerge?.commit, '17646e67a5047b0008acbd1e58576faba61aba5c')
+assert.equal(manifest.consolidatedMerge?.tree, 'af34b1b9db8377fee3828a4dbe9c3b4b65ba6af6')
+assert.equal(manifest.consolidatedMerge?.firstParent, 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee')
+assert.equal(manifest.consolidatedMerge?.secondParent, '2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265')
 assert.equal(manifest.base?.commit, '4b186ef4a15b279a742f13fb246256e1456d9f25')
 assert.equal(manifest.base?.tree, '2f602376cef6743d4cce441114b9d6d59051f07f')
 assert.equal(manifest.packaging?.requireClean, true)
@@ -37,12 +41,18 @@ assert.equal(git(['rev-parse', 'HEAD']), expectedSha, 'HEAD differs from exact s
 assert.equal(git(['rev-parse', 'HEAD^{tree}']), expectedTree, 'tree differs from exact successor')
 assert.equal(git(['status', '--porcelain=v1']), '', 'working tree is not clean')
 if (phase === 'offline') {
-  const parents = git(['show', '-s', '--format=%P', 'HEAD']).split(/\s+/).filter(Boolean)
+  const merge = manifest.consolidatedMerge?.commit
+  assert.match(merge || '', /^[0-9a-f]{40}$/, 'consolidated merge commit is missing')
+  const parents = git(['show', '-s', '--format=%P', merge]).split(/\s+/).filter(Boolean)
   assert.equal(parents.length, 2, 'offline verification expects the consolidated merge commit')
-  assert.equal(parents[0], 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee', 'first parent must be frozen final5')
-  assert.equal(parents[1], '2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265', 'second parent must be the RUME-006 helper line')
+  assert.deepEqual(parents, [
+    manifest.consolidatedMerge.firstParent,
+    manifest.consolidatedMerge.secondParent,
+  ], 'consolidated merge parent order differs')
+  assert.equal(git(['rev-parse', `${merge}^{tree}`]), manifest.consolidatedMerge.tree, 'consolidated merge tree differs')
   assert.equal(git(['rev-parse', `${parents[0]}^{tree}`]), '7d48fe691bdf00592c056c6333494530fd99c987')
   assert.equal(git(['rev-parse', `${parents[1]}^{tree}`]), '8e03c5fd8ac9c4e322ed2f6b80107502a58702db')
+  assert.equal(git(['merge-base', merge, 'HEAD']), merge, 'consolidated merge is not an ancestor of HEAD')
   assert.equal(git(['merge-base', parents[1], 'HEAD']), parents[1], 'helper parent is not an ancestor of this merge')
   assert.equal(git(['rev-parse', `${manifest.sourceBase.commit}^{tree}`]), manifest.sourceBase.tree)
 } else {
@@ -78,6 +88,8 @@ const required = [
   'scripts/rume006/verify-manager-chain.mjs',
 ]
 assert.deepEqual(Object.keys(manifest.files).sort(), [...required].sort(), 'manifest file set differs')
+assert.equal(manifest.consolidatedMerge?.firstParent, 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee')
+assert.equal(manifest.consolidatedMerge?.secondParent, '2c2aebb6b8dbf59bfac25d2ba8fdb10cea12c265')
 assert.equal(Object.hasOwn(manifest.files, 'scripts/rume006/freeze-manifest-v3.json'), false, 'manifest must not hash itself')
 
 const hashes = {}

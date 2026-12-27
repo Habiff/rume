@@ -59,21 +59,37 @@ assert.ok(beginAt >= 0 && endAt >= 0)
 const endExclusive = endAt + Buffer.byteLength(END_MARKER + '\n')
 assert.ok(endExclusive <= limit, `END marker at ${endExclusive} exceeds ${limit}`)
 assert.ok(managerLog.includes(raw), 'full raw JSONL is not present before the boundary')
+const suffix = Buffer.concat([
+  Buffer.from('STAGE_OK=npm-audit RC=0\n'),
+  Buffer.from('STAGE_OK=typecheck RC=0\n'),
+  Buffer.from('STAGE_OK=build RC=0\n'),
+  Buffer.from('STAGE_OK=static RC=0\n'),
+  Buffer.from('STAGE_OK=npm-pack RC=0\n'),
+  Buffer.from('EVIDENCE=/tmp/rume006-evidence CORRELATION=/tmp/rume006-correlation-output\n'),
+  Buffer.from('--END--\n'),
+])
+const managerLogWithSuffix = Buffer.concat([managerLog, suffix])
+const survivor = Buffer.from(managerLogWithSuffix.subarray(0, limit))
+const survivorEnd = survivor.indexOf(Buffer.from(END_MARKER + '\n'))
+assert.ok(survivorEnd >= 0, 'END marker is truncated at manager boundary')
+assert.ok(survivor.includes(raw), 'full raw JSONL is truncated at manager boundary')
 const result = {
-  schema: 'rume006-manager-boundary-model/v2',
+  schema: 'rume006-manager-boundary-model/v3',
   syntheticOnly: true,
   limit,
   beginOffset: beginAt,
   endOffsetExclusive: endExclusive,
-  managerLogBytes: managerLog.length,
-  managerLogSha256: sha(managerLog),
+  managerLogBytes: managerLogWithSuffix.length,
+  managerLogSha256: sha(managerLogWithSuffix),
   rawJsonlBytes: raw.length,
   rawJsonlSha256: rawSha,
   markerBytes: endExclusive - beginAt,
   completeMarkedJsonlBeforeBoundary: endExclusive <= limit,
   rawJsonlFullyBeforeBoundary: beginAt + Buffer.byteLength(BEGIN_MARKER + '\n') + raw.length <= endAt,
+  suffixAppended: true,
   exactProductionEmitter: true,
 }
-writeFileSync(join(outDir, 'manager-log.synthetic.txt'), managerLog)
+writeFileSync(join(outDir, 'manager-log.synthetic.txt'), managerLogWithSuffix)
+writeFileSync(join(outDir, 'manager-log.boundary.txt'), survivor)
 writeFileSync(join(outDir, 'manager-boundary-receipt.json'), JSON.stringify(result, null, 2) + '\n')
 console.log(JSON.stringify(result, null, 2))

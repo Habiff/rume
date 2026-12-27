@@ -104,8 +104,8 @@ run_stage npm-test npm test || exit $?
 run_stage rume006-frozen node --test packages/rume/test/rume006-harness.test.mjs || exit $?
 run_stage rume006-controls env RUME006_EVIDENCE_DIR="$OUT" RUME006_CORRELATION_OUT="$CORRELATION_OUT" RUME006_HARNESS_JOB_ID="$SYNTHETIC_RUN_ID" node --test packages/rume/test/rume006-controls.test.mjs || exit $?
 
-# Independent post-test readback, then complete marked JSONL early enough to
-# survive the manager's 2,500-character boundary.
+# Independent post-test readback, then complete marked JSONL immediately so
+# the manager's 2,500-character boundary cannot remove any payload byte.
 node scripts/rume006/verify-correlation.mjs "$CORRELATION_OUT/correlation.jsonl" "$CORRELATION_OUT/correlation-readback.json" "$OUT/correlation.raw.jsonl" || exit $?
 printf 'correlation-readback\t0\n' >>"$OUT/stages.tsv"
 emit_correlation

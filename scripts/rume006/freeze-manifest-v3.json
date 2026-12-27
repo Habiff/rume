@@ -260,20 +260,20 @@
       "sha256": "d65a5c22861b1f099e2b94e92de5848faf7fbddf55bf7c8b8ea4792abe4ad57c"
     },
     "scripts/rume006/run-gate-core.sh": {
-      "bytes": 4955,
-      "sha256": "8e64d6b8793b64041fc7cf7c8a63ab559a47a40202af068139754443d765e9d1"
+      "bytes": 4977,
+      "sha256": "e56076fa3efa8a2472d0ab01a3c3cb2dddf9b6eab3980bd448ab107c7b1abc96"
     },
     "scripts/rume006/manager-job-binding.json": {
       "bytes": 737,
       "sha256": "cf3768bfa02d1e823257b3e9aeefc41aa1f713d8289e8c3ce82d90771240889e"
     },
     "scripts/rume006/emit-correlation.sh": {
-      "bytes": 863,
-      "sha256": "874e1f7f229b0e7f3418d5e77f8f2148c7c2eee0683d1a5c2c7c74bb96ce3485"
+      "bytes": 992,
+      "sha256": "dc08cb111ea455975117539bf200f148713ab8247a1c4b5226b67ec4220aa12b"
     },
     "scripts/rume006/model-manager-boundary.mjs": {
-      "bytes": 3617,
-      "sha256": "7acd1b4c20141bb2b1f6302860cc28f03c6823ab27d5c68145fea2d93f297a90"
+      "bytes": 4470,
+      "sha256": "a2542011f9c83807048bd0bc42da3ba3aff8b0b0cc772a598478c040e41a0b5c"
     },
     "scripts/rume006/correlation-evidence.mjs": {
       "bytes": 3964,

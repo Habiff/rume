@@ -1358,28 +1358,17 @@ test('data persists across restarts and a corrupt file is kept as a timestamped 
     assert.ok(after.agents.every((a) => a.online === false))
     await ctx.server.close()
 
-    // Corrupt data file: keep a timestamped copy and start fresh.
+    // Fail closed, preserving both the active file and the backup.
     const garbage = '{ this is not valid json ]['
     writeFileSync(ctx.dataFile, garbage, 'utf8')
-    ctx = await startTestServer({ home, onlineWindowMs: 120 })
-    const fresh = (await ctx.client.owner('GET', '/api/state')).json
-    assert.equal(fresh.messages.length, 0)
-    assert.equal(fresh.agents.length, 0)
-    assert.deepEqual(fresh.channels.map((c) => c.name), ['general'])
+    await assert.rejects(() => startTestServer({ home }), /Invalid Rume data/)
+    assert.equal(readFileSync(ctx.dataFile, 'utf8'), garbage)
     const backups = readdirSync(home).filter((name) => name.startsWith('rume-data.json.corrupt-'))
     assert.equal(backups.length, 1, `expected one .corrupt copy, found: ${backups.join(', ')}`)
     assert.equal(readFileSync(join(home, backups[0]), 'utf8'), garbage)
-    const rewritten = JSON.parse(readFileSync(ctx.dataFile, 'utf8'))
-    assert.equal(rewritten.version, 1)
-    assert.deepEqual(rewritten.messages, [])
-    assert.equal(rewritten.channels[0].name, 'general')
-
-    // Non-object JSON is also treated as corrupt.
-    await ctx.server.close()
     writeFileSync(ctx.dataFile, '[]', 'utf8')
-    ctx = await startTestServer({ home, onlineWindowMs: 120 })
-    const freshAgain = (await ctx.client.owner('GET', '/api/state')).json
-    assert.equal(freshAgain.messages.length, 0)
+    await assert.rejects(() => startTestServer({ home }), /Invalid Rume data/)
+    assert.equal(readFileSync(ctx.dataFile, 'utf8'), '[]')
     const backups2 = readdirSync(home).filter((name) => name.startsWith('rume-data.json.corrupt-'))
     assert.equal(backups2.length, 2)
     assert.equal(readFileSync(join(home, backups2.find((n) => !backups.includes(n))), 'utf8'), '[]')
@@ -1835,19 +1824,14 @@ test('structurally corrupt data files are preserved as timestamped backups', asy
     const home = tempDir(`rume-corrupt-shape-${index}-`)
     const dataFile = join(home, 'rume-data.json')
     writeFileSync(dataFile, testCase.data, 'utf8')
-    const ctx = await startTestServer({ home })
     try {
-      const fresh = (await ctx.client.owner('GET', '/api/state')).json
-      assert.deepEqual(fresh.channels.map((c) => c.name), ['general'], testCase.label)
-      assert.deepEqual(fresh.messages, [], testCase.label)
+      await assert.rejects(() => startTestServer({ home }), /Invalid Rume data/)
+      assert.equal(readFileSync(dataFile, 'utf8'), testCase.data)
       const backups = readdirSync(home).filter((name) => name.startsWith('rume-data.json.corrupt-'))
       assert.equal(backups.length, 1, `${testCase.label}: ${backups.join(', ')}`)
       assert.equal(readFileSync(join(home, backups[0]), 'utf8'), testCase.data, testCase.label)
-      const rewritten = JSON.parse(readFileSync(dataFile, 'utf8'))
-      assert.equal(rewritten.version, 1, testCase.label)
-      assert.deepEqual(rewritten.messages, [], testCase.label)
     } finally {
-      await cleanup(ctx)
+      rmSync(home, { recursive: true, force: true })
     }
   }
 })

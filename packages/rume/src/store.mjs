@@ -1,7 +1,7 @@
 // Data store for Rume: one JSON document, atomic writes, explicit delivery rules.
 // Zero runtime dependencies. See docs/architecture.md for the data model.
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { SERVICE, validateAgentName, validateChannelName } from './config.mjs'
 import { answerFromRume, normalizeMeter, recordMeter, splitMoney, splitUsage } from './delivery.mjs'
@@ -328,9 +328,16 @@ export class RumeStore {
     this.resolveWakeMode = resolveWakeMode
     this.onThreadResolved = onThreadResolved
     this.seq = 0
-    this.tmpCounter = 0
     this.waiters = new Map()
     this.data = this.load()
+    this.committed = JSON.stringify(this.data)
+    let changed = reconcileTaskRecords(this.data, { now: this.now() }).changed
+    for (const task of this.data.tasks) {
+      if (task.state !== 'running') continue
+      transitionMarkTaskUnknown(this.data, task.id, { now: this.now(), note: 'server restarted; reconcile with receiver' })
+      changed = true
+    }
+    if (changed) this.touch()
   }
 
   iso() {
@@ -343,24 +350,23 @@ export class RumeStore {
 
   load() {
     const nowIso = this.iso()
-    if (!existsSync(this.file)) {
-      const data = createEmptyData(nowIso)
-      this.write(data)
-      return data
-    }
-    let raw
+    let text
     try {
-      raw = JSON.parse(readFileSync(this.file, 'utf8'))
-      if (invalidDataShape(raw)) throw new Error('Data file has an invalid Rume shape.')
-    } catch {
-      this.backupCorrupt()
+      text = readFileSync(this.file, 'utf8')
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
       const data = createEmptyData(nowIso)
       this.write(data)
       return data
     }
-    const data = this.normalize(raw, nowIso)
-    // Repair-on-load is not written eagerly; the next mutation persists it.
-    return data
+    try {
+      const raw = JSON.parse(text)
+      if (invalidDataShape(raw) || !Object.keys(raw).length) throw new Error('Invalid workspace')
+      return this.normalize(raw, nowIso)
+    } catch (cause) {
+      this.backupCorrupt()
+      throw new Error('Invalid Rume data. Original preserved; restore before restarting.', { cause })
+    }
   }
 
   backupCorrupt() {
@@ -368,15 +374,7 @@ export class RumeStore {
     let backup = `${this.file}.corrupt-${stamp}`
     let n = 0
     while (existsSync(backup)) backup = `${this.file}.corrupt-${stamp}-${++n}`
-    try {
-      renameSync(this.file, backup)
-    } catch {
-      try {
-        copyFileSync(this.file, backup)
-      } catch {
-        // Nothing else we can do; the fresh data file still gets written.
-      }
-    }
+    copyFileSync(this.file, backup, constants.COPYFILE_EXCL)
   }
 
   normalize(raw, nowIso) {
@@ -438,7 +436,7 @@ export class RumeStore {
       const seenTasks = new Set()
       for (const rawTask of raw.tasks) {
         const task = normalizeTask(rawTask)
-        if (!task || seenTasks.has(task.id)) continue
+        if (!task || seenTasks.has(task.id)) throw new Error('Invalid or duplicate task')
         seenTasks.add(task.id)
         data.tasks.push(task)
       }
@@ -477,14 +475,21 @@ export class RumeStore {
 
   write(data = this.data) {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
-    const tmp = `${this.file}.${process.pid}.${++this.tmpCounter}.tmp`
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 })
+    const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`
+    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flush: true, flag: 'wx' })
     renameSync(tmp, this.file)
   }
 
   /** Persist, bump seq, and notify listeners (owner SSE stream). */
   touch() {
-    this.write()
+    try {
+      const next = JSON.stringify(this.data)
+      this.write()
+      this.committed = next
+    } catch {
+      this.data = JSON.parse(this.committed)
+      throw new RumeError('Storage write failed. Check the receipt before retrying.', 503, 'storage-failure')
+    }
     this.seq += 1
     try {
       this.onChange(this.seq)
@@ -1117,33 +1122,6 @@ export class RumeStore {
     }
     this.data.messages.push(message)
     this.data.deliveries.push(...deliveries)
-    // A reply from the addressed receiver is the authenticated result for a
-    // durable task. Transport delivery alone never completes a task.
-    if (replyTarget && authorRole === 'agent') {
-      const task = this.data.tasks.find((entry) => entry.messageId === replyTarget.id && entry.recipient === authorName)
-      if (task && !['completed', 'cancelled', 'expired'].includes(task.state)) {
-        task.resultMessageId = id
-        try {
-          const completed = transitionCompleteTask(this.data, task.id, {
-            actor: authorName,
-            correlationId: task.correlationId,
-            attemptId: task.attemptId,
-            result: {
-              messageId: id,
-              text: rawText,
-              author: authorName,
-              deliveredAt: nowIso,
-            },
-            now: nowMs,
-          })
-          if (completed.changed) task.result = completed.task.result
-        } catch (error) {
-          task.failure = { code: error.code || 'result-not-accepted', message: error.message }
-        }
-      } else if (task && task.state === 'cancelled') {
-        task.lateResult = { messageId: id, text: rawText, author: authorName, receivedAt: nowIso }
-      }
-    }
     if (authorRole === 'agent' && !paused) {
       for (const delivery of deliveries) {
         this.data.pairLog.push({ pair: [authorName, delivery.recipient].sort().join('|'), at: nowMs })
@@ -1406,25 +1384,6 @@ export class RumeStore {
       }
       const parent = message.replyTo ? byId.get(message.replyTo) : null
       const root = byId.get(message.threadId) || message
-      const task = this.data.tasks.find((entry) => entry.messageId === message.id && entry.recipient === name)
-      if (task) {
-        if (task.approvalRequired && task.approval?.state !== 'approved') {
-          delivery.state = 'blocked'
-          delivery.reason = 'approval-required'
-          continue
-        }
-        if (!['queued', 'delivered', 'acknowledged', 'running'].includes(task.state)) {
-          delivery.state = 'cancelled'
-          delivery.reason = 'task-' + task.state
-          continue
-        }
-        task.deliveryId = delivery.id
-        if (task.state === 'queued') {
-          task.state = 'delivered'
-          task.deliveredAt = nowIso
-          task.timeline.push({ at: nowIso, state: 'delivered', actor: name, attempt: task.attempt, note: 'transport delivery; not execution', attemptId: task.attemptId })
-        }
-      }
       messages.push({
         deliveryId: delivery.id,
         id: message.id,
@@ -1438,18 +1397,6 @@ export class RumeStore {
         replyTo: message.replyTo || null,
         replyToAuthor: parent ? parent.author : null,
         resolved: !!root.resolved,
-        ...(task ? {
-          taskId: task.id,
-          taskAttempt: task.attempt,
-          taskAttemptId: task.attemptId,
-          correlationId: task.correlationId,
-          capabilityScope: [...task.capabilityScope],
-          payload: task.payload,
-          taskState: task.state,
-          expiresAt: task.expiresAt,
-          approvalRequired: !!task.approvalRequired,
-          approvalState: task.approval?.state || 'not-required',
-        } : {}),
       })
     }
     agent.lastSeen = nowIso
@@ -1544,51 +1491,14 @@ export class RumeStore {
     return result
   }
 
-  createTaskDelivery(input = {}, options = {}) {
-    const result = this.createTask(input, options)
-    const task = result.task
-    if (!task || result.duplicate && task.messageId) {
-      return { ...result, message: task?.messageId ? this.data.messages.find((m) => m.id === task.messageId) || null : null, deliveries: [] }
-    }
-    const authorRole = options.role === 'owner' ? 'owner' : 'agent'
-    const sender = task.sender
-    const payload = task.payload || {}
-    const text = typeof payload.text === 'string' && payload.text.trim()
-      ? payload.text.trim().slice(0, MAX_TEXT)
-      : ('Task ' + task.id + ': ' + (task.capabilityScope.join(', ') || 'task'))
-    if (!task.messageId) {
-      const messageResult = this.sendMessage({
-        text,
-        channel: typeof payload.channel === 'string' ? payload.channel : undefined,
-        to: [task.recipient],
-        authorRole,
-        from: sender,
-      })
-      task.messageId = messageResult.message.id
-      task.deliveryId = messageResult.deliveries[0]?.id || null
-      if (task.approvalRequired && task.approval.state !== 'approved') {
-        for (const delivery of messageResult.deliveries) {
-          delivery.state = 'blocked'
-          delivery.reason = 'approval-required'
-        }
-      }
-      this.touch()
-      return { ...result, task, message: messageResult.message, deliveries: messageResult.deliveries, blocked: messageResult.blocked, notWakeable: messageResult.notWakeable }
-    }
-    return result
-  }
-
-
   listTasks(options = {}) {
-    const result = listTaskRecords(this.data, { ...options, now: this.now() })
-    if (result.tasks.some((task) => task.state === 'expired')) this.touch()
-    return result
+    this.reconcileTasks()
+    return listTaskRecords(this.data, { ...options, now: this.now() })
   }
 
   getTask(id, options = {}) {
-    const result = getTaskRecord(this.data, id, { ...options, now: this.now() })
-    if (result.task.state === 'expired') this.touch()
-    return result
+    this.reconcileTasks()
+    return getTaskRecord(this.data, id, { ...options, now: this.now() })
   }
 
   markTaskDelivered(id, options = {}) {
@@ -1598,8 +1508,9 @@ export class RumeStore {
   }
 
   takeTasks(options = {}) {
+    this.reconcileTasks()
     const result = takeTaskRecords(this.data, { ...options, now: this.now() })
-    if (result.count) this.touch()
+    if (result.tasks.some(t => t.state === 'delivered') && JSON.stringify(this.data) !== this.committed) this.touch()
     return result
   }
 
@@ -1679,23 +1590,6 @@ export class RumeStore {
 
   taskById(id) {
     return (this.data.tasks || []).find((task) => task.id === id) || null
-  }
-
-  syncTaskDelivery(task) {
-    if (!task?.messageId) return
-    const delivery = this.data.deliveries.find((entry) => entry.id === task.deliveryId)
-      || this.data.deliveries.find((entry) => entry.messageId === task.messageId && entry.recipient === task.recipient)
-    if (!delivery) return
-    task.deliveryId = delivery.id
-    if (task.state === 'queued' && delivery.state === 'delivered') {
-      task.state = 'delivered'
-      task.deliveredAt = delivery.deliveredAt || this.iso()
-    }
-    if (delivery.state === 'cancelled' && !['completed', 'cancelled', 'expired'].includes(task.state)) {
-      task.state = 'cancelled'
-      task.cancelledAt = this.iso()
-      task.failure = { code: delivery.reason || 'delivery-cancelled', message: 'Delivery was cancelled before receiver completion.' }
-    }
   }
 
   // -------------------------------------------------------------------------

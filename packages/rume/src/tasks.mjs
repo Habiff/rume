@@ -50,10 +50,10 @@ function cleanText(value, max, field, code) {
 }
 
 function normalizePayload(value) {
-  if (value === undefined || value === null) return {}
+  if (!value) throw taskError('Payload required.', 400, 'invalid-payload')
   if (typeof value !== 'object' || Array.isArray(value)) throw new Error('payload must be a JSON object.|invalid-payload')
   const encoded = JSON.stringify(value)
-  if (encoded.length > MAX_TASK_PAYLOAD) throw new Error('payload exceeds the task size limit.|payload-too-large')
+  if (Buffer.byteLength(encoded) > MAX_TASK_PAYLOAD) throw new Error('payload exceeds the task size limit.|payload-too-large')
   return clone(value)
 }
 
@@ -107,6 +107,14 @@ function publicTask(task) {
   }
 }
 
+function envelope({ id, sender, recipient, capabilityScope, payload, correlationId, expiresAt, attemptId, approvalRequired }) {
+  return taskFingerprint({ id, sender, recipient, capabilityScope, payload, correlationId, expiresAt, attemptId, approvalRequired })
+}
+
+function approved(task) {
+  return task.approval.fingerprint === envelope(task) && (!task.approvalRequired || task.approval.state === 'approved')
+}
+
 export function normalizeTask(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id) return null
   if (typeof raw.sender !== 'string' || !raw.sender) return null
@@ -117,6 +125,9 @@ export function normalizeTask(raw) {
   try { payload = normalizePayload(raw.payload) } catch { return null }
   let capabilityScope
   try { capabilityScope = normalizeCapabilities(raw.capabilityScope) } catch { return null }
+  if (!TASK_STATES.includes(raw.state) || !Number.isFinite(Date.parse(raw.expiresAt)) || !raw.attemptId ||
+      !raw.timeline?.length || raw.timeline.at(-1).state !== state || raw.approval?.fingerprint !== envelope(raw) ||
+      (state === 'completed' && !raw.result)) return null
   return {
     id: raw.id,
     sender: raw.sender,
@@ -134,7 +145,7 @@ export function normalizeTask(raw) {
     approvalRequired: !!raw.approvalRequired,
     approval: raw.approval && typeof raw.approval === 'object'
       ? {
-          state: ['pending', 'approved', 'denied'].includes(raw.approval.state) ? raw.approval.state : 'pending',
+          state: ['pending', 'approved', 'denied', 'not-required'].includes(raw.approval.state) ? raw.approval.state : 'pending',
           fingerprint: typeof raw.approval.fingerprint === 'string' ? raw.approval.fingerprint : null,
           approvedAt: typeof raw.approval.approvedAt === 'string' ? raw.approval.approvedAt : null,
           approvedBy: typeof raw.approval.approvedBy === 'string' ? raw.approval.approvedBy : null,
@@ -217,8 +228,8 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
     if (role === 'agent' && recipient === 'owner') throw taskError('Agents cannot create owner tasks.', 400, 'invalid-recipient')
     const payload = normalizePayload(input.payload)
     const capabilityScope = normalizeCapabilities(input.capabilityScope)
-    const ttlRaw = input.ttlMs === undefined ? DEFAULT_TASK_TTL_MS : Number(input.ttlMs)
-    if (!Number.isFinite(ttlRaw) || ttlRaw < 0) throw taskError('ttlMs must be a non-negative number.', 400, 'invalid-ttl')
+    const ttlRaw = input.ttlMs === undefined ? DEFAULT_TASK_TTL_MS : input.ttlMs
+    if (!Number.isSafeInteger(ttlRaw) || ttlRaw <= 0 || ttlRaw > MAX_TASK_TTL_MS) throw taskError('ttlMs must be a positive integer up to seven days.', 400, 'invalid-ttl')
     const ttlMs = Math.min(MAX_TASK_TTL_MS, Math.trunc(ttlRaw))
     const correlationId = input.correlationId === undefined
       ? ''
@@ -230,9 +241,19 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
     const idempotencyKey = input.idempotencyKey === undefined
       ? ''
       : cleanText(input.idempotencyKey, 120, 'idempotencyKey', 'invalid-idempotency-key')
-    const approvalRequired = !!(input.approvalRequired || input.requiresApproval)
-    const fingerprint = taskFingerprint({ sender: from, recipient, capabilityScope, payload, correlationId, ttlMs })
-    const approvalFingerprint = taskFingerprint({ id: explicitId || null, sender: from, recipient, capabilityScope, payload, correlationId })
+    if (!explicitId && !idempotencyKey) throw taskError('Provide a stable id or idempotencyKey.', 400, 'missing-id')
+    if (capabilityScope.length !== 1 || !['receipt.sum', 'review'].includes(capabilityScope[0])) {
+      throw taskError('Unsupported task scope.', 403, 'scope-forbidden')
+    }
+    if (capabilityScope[0] === 'receipt.sum') {
+      const { cents } = payload
+      if (Object.keys(payload).length !== 1 || !Array.isArray(cents) || !cents.length || cents.length > 100 ||
+          !cents.every(n => Number.isSafeInteger(n) && Math.abs(n) <= 1e10)) {
+        throw taskError('Expected 1-100 integer cent amounts only.', 400, 'invalid-payload')
+      }
+    }
+    const approvalRequired = capabilityScope[0] !== 'receipt.sum' || !!(input.approvalRequired || input.requiresApproval)
+    const fingerprint = taskFingerprint({ sender: from, recipient, capabilityScope, payload, correlationId, ttlMs, approvalRequired, explicitId, idempotencyKey })
     if (idempotencyKey) {
       const existing = data.tasks.find((task) => task.sender === from && task.idempotencyKey === idempotencyKey)
       if (existing) {
@@ -243,6 +264,8 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       }
     }
     if (explicitId && data.tasks.some((task) => task.id === explicitId)) {
+      const prior = findTask(data, explicitId)
+      if (prior.sender === from && prior.fingerprint === fingerprint) return { task: publicTask(prior), duplicate: true }
       throw taskError('Task id already exists.', 409, 'task-id-conflict')
     }
     const task = {
@@ -264,7 +287,7 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       approvalRequired,
       approval: approvalRequired
         ? { state: 'pending', fingerprint: null, approvedAt: null, approvedBy: null }
-        : { state: 'not-required', fingerprint: approvalFingerprint, approvedAt: null, approvedBy: null },
+        : { state: 'not-required', fingerprint: null, approvedAt: null, approvedBy: null },
       deliveredAt: null,
       acknowledgedAt: null,
       startedAt: null,
@@ -280,12 +303,7 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       timeline: [],
     }
     if (!task.correlationId) task.correlationId = task.id
-    if (approvalRequired) {
-      task.approval.fingerprint = taskFingerprint({
-        id: task.id, sender: task.sender, recipient: task.recipient,
-        capabilityScope: task.capabilityScope, payload: task.payload, correlationId: task.correlationId,
-      })
-    }
+    task.approval.fingerprint = envelope(task)
     transition(task, 'queued', from, at, approvalRequired ? 'waiting for owner approval; not delivered' : undefined)
     data.tasks.push(task)
     return { task: publicTask(task), duplicate: false }
@@ -339,7 +357,7 @@ export function markTaskDelivered(data, id, { actor, deliveryId, now = Date.now(
   const task = findTask(data, id)
   if (task.recipient !== actor) throw taskError('Only the addressed recipient may take this task.', 403, 'recipient-required')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
-  if (task.approvalRequired && task.approval?.state !== 'approved') {
+  if (!approved(task)) {
     throw taskError('Task is waiting for owner approval.', 409, 'approval-required')
   }
   if (task.state === 'delivered' || task.state === 'acknowledged' || task.state === 'running' || task.state === 'completed') {
@@ -359,8 +377,13 @@ export function takeTasks(data, { recipient, limit = 20, now = Date.now() } = {}
   for (const task of data.tasks || []) {
     if (task.recipient !== agent) continue
     expireIfNeeded(task, now)
+    if (task.state === 'delivered' && approved(task)) {
+      result.push(publicTask(task))
+      if (result.length >= max) break
+      continue
+    }
     if (task.state !== 'queued') continue
-    if (task.approvalRequired && task.approval?.state !== 'approved') continue
+    if (!approved(task)) continue
     task.deliveryId = randomUUID()
     transition(task, 'delivered', agent, new Date(now).toISOString(), 'transport delivery; not execution')
     result.push(publicTask(task))
@@ -372,12 +395,10 @@ export function takeTasks(data, { recipient, limit = 20, now = Date.now() } = {}
 export function acknowledgeTask(data, id, { actor, attempt, attemptId, now = Date.now() } = {}) {
   const task = findTask(data, id)
   if (task.recipient !== actor) throw taskError('Only the addressed recipient may acknowledge this task.', 403, 'recipient-required')
+  if (!approved(task) || attemptId !== task.attemptId) throw taskError('Invalid or stale attempt.', 409, 'attempt-mismatch')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
   if (attempt !== undefined && Number(attempt) !== task.attempt) {
     throw taskError('Attempt does not match the current task attempt.', 409, 'attempt-mismatch')
-  }
-  if (attemptId !== undefined && attemptId !== task.attemptId) {
-    throw taskError('Attempt id does not match the current task attempt.', 409, 'attempt-mismatch')
   }
   if (task.state === 'acknowledged' || task.state === 'running' || task.state === 'completed') {
     return { task: publicTask(task), changed: false }
@@ -388,9 +409,10 @@ export function acknowledgeTask(data, id, { actor, attempt, attemptId, now = Dat
   return { task: publicTask(task), changed: true }
 }
 
-export function startTask(data, id, { actor, now = Date.now() } = {}) {
+export function startTask(data, id, { actor, attemptId, now = Date.now() } = {}) {
   const task = findTask(data, id)
   if (task.recipient !== actor) throw taskError('Only the addressed recipient may start this task.', 403, 'recipient-required')
+  if (!approved(task) || attemptId !== task.attemptId) throw taskError('Invalid or stale attempt.', 409, 'attempt-mismatch')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
   if (task.state === 'running' || task.state === 'completed') return { task: publicTask(task), changed: false }
   if (task.state !== 'acknowledged') throw taskError('Task must be acknowledged before it can start.', 409, 'invalid-task-transition')
@@ -401,33 +423,30 @@ export function startTask(data, id, { actor, now = Date.now() } = {}) {
 export function completeTask(data, id, { actor, result, correlationId, attemptId, now = Date.now() } = {}) {
   const task = findTask(data, id)
   if (task.recipient !== actor) throw taskError('Only the addressed recipient may complete this task.', 403, 'recipient-required')
-  if (attemptId !== undefined && attemptId !== task.attemptId) {
-    throw taskError('Attempt id does not match the current task attempt.', 409, 'attempt-mismatch')
-  }
-  if (correlationId !== undefined && correlationId !== task.correlationId) {
+  if (!approved(task) || attemptId !== task.attemptId) throw taskError('Invalid or stale attempt.', 409, 'attempt-mismatch')
+  if (correlationId !== task.correlationId) {
     throw taskError('Correlation id does not match the task.', 409, 'correlation-mismatch')
   }
-  const normalizedResult = result === undefined || result === null ? {}
+  const normalizedResult = result === undefined || result === null ? null
     : (typeof result === 'object' && !Array.isArray(result) ? clone(result) : null)
-  if (!normalizedResult) throw taskError('result must be a JSON object.', 400, 'invalid-result')
-  if (JSON.stringify(normalizedResult).length > MAX_TASK_RESULT) throw taskError('result exceeds the task result size limit.', 400, 'result-too-large')
+  if (!normalizedResult || !Object.keys(normalizedResult).length) throw taskError('result must be a JSON object.', 400, 'invalid-result')
+  if (Buffer.byteLength(JSON.stringify(normalizedResult)) > MAX_TASK_RESULT) throw taskError('result exceeds the task result size limit.', 400, 'result-too-large')
   if (task.state === 'completed') {
     const same = stable(task.result || {}) === stable(normalizedResult)
     if (!same) throw taskError('Task already completed with a different result.', 409, 'completion-conflict')
     return { task: publicTask(task), changed: false, duplicate: true }
   }
-  if (task.state === 'cancelled') {
+  expireIfNeeded(task, now)
+  if (['expired', 'cancelled'].includes(task.state) && task.startedAt) {
+    if (task.lateResult) {
+      if (stable(task.lateResult.result) !== stable(normalizedResult)) throw taskError('Conflicting late result.', 409, 'completion-conflict')
+      return { task: publicTask(task), changed: false, duplicate: true, late: true }
+    }
     task.lateResult = { result: normalizedResult, receivedAt: new Date(now).toISOString(), actor }
-    transition(task, 'cancelled', actor, new Date(now).toISOString(), 'late result preserved after cancellation')
+    transition(task, 'cancelled', actor, new Date(now).toISOString(), 'late result preserved after deadline or cancellation')
     return { task: publicTask(task), changed: true, late: true }
   }
-  if (task.state === 'expired') {
-    task.lateResult = { result: normalizedResult, receivedAt: new Date(now).toISOString(), actor }
-    transition(task, 'expired', actor, new Date(now).toISOString(), 'late result preserved after expiry')
-    return { task: publicTask(task), changed: true, late: true }
-  }
-  if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
-  if (!['delivered', 'acknowledged', 'running'].includes(task.state)) {
+  if (!task.startedAt || !['running', 'unknown'].includes(task.state)) {
     throw taskError('Task is not in an executable state.', 409, 'invalid-task-transition')
   }
   task.result = normalizedResult
@@ -435,16 +454,18 @@ export function completeTask(data, id, { actor, result, correlationId, attemptId
   return { task: publicTask(task), changed: true }
 }
 
-export function failTask(data, id, { actor, failure, now = Date.now() } = {}) {
+export function failTask(data, id, { actor, attemptId, failure, now = Date.now() } = {}) {
   const task = findTask(data, id)
   if (task.recipient !== actor) throw taskError('Only the addressed recipient may fail this task.', 403, 'recipient-required')
+  if (!approved(task) || attemptId !== task.attemptId) throw taskError('Invalid or stale attempt.', 409, 'attempt-mismatch')
   if (task.state === 'failed') return { task: publicTask(task), changed: false }
   if (TERMINAL.has(task.state)) throw taskError('Task is already terminal.', 409, 'invalid-task-transition')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
+  if (!['acknowledged', 'running', 'unknown'].includes(task.state)) throw taskError('Task not accepted.', 409, 'invalid-task-transition')
   const normalized = failure === undefined || failure === null ? {}
     : (typeof failure === 'object' && !Array.isArray(failure) ? clone(failure) : null)
   if (!normalized) throw taskError('failure must be a JSON object.', 400, 'invalid-failure')
-  if (JSON.stringify(normalized).length > MAX_TASK_RESULT) throw taskError('failure exceeds the size limit.', 400, 'failure-too-large')
+  if (Buffer.byteLength(JSON.stringify(normalized)) > MAX_TASK_RESULT) throw taskError('failure exceeds the size limit.', 400, 'failure-too-large')
   task.failure = normalized
   transition(task, 'failed', actor, new Date(now).toISOString(), 'receiver reported failure')
   return { task: publicTask(task), changed: true }
@@ -453,6 +474,7 @@ export function failTask(data, id, { actor, failure, now = Date.now() } = {}) {
 export function cancelTask(data, id, { actor, role = 'agent', now = Date.now() } = {}) {
   const task = findTask(data, id)
   requireTaskAccess(task, role, actor)
+  if (role !== 'owner' && actor !== task.sender) throw taskError('Sender required.', 403, 'sender-required')
   if (task.state === 'cancelled') return { task: publicTask(task), changed: false }
   if (TERMINAL.has(task.state)) throw taskError('Task is already terminal.', 409, 'invalid-task-transition')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
@@ -460,17 +482,18 @@ export function cancelTask(data, id, { actor, role = 'agent', now = Date.now() }
   return { task: publicTask(task), changed: true }
 }
 
-export function retryTask(data, id, { actor, role = 'agent', now = Date.now(), maxAttempts = 5 } = {}) {
+export function retryTask(data, id, { actor, role = 'agent', now = Date.now(), attemptId } = {}) {
   const task = findTask(data, id)
   if (role !== 'owner' && task.sender !== actor) {
     throw taskError('Only the sender or owner may retry this task.', 403, 'sender-required')
   }
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
   if (task.state === 'completed') throw taskError('Completed tasks are not retried.', 409, 'invalid-task-transition')
-  if (!['queued', 'delivered', 'acknowledged', 'running', 'failed', 'unknown'].includes(task.state)) {
+  if (attemptId !== task.attemptId || task.state !== 'failed' || now >= Date.parse(task.expiresAt)) {
     throw taskError('Task is not retryable.', 409, 'invalid-task-transition')
   }
-  if (task.attempt >= maxAttempts) throw taskError('Task retry limit reached.', 409, 'retry-limit')
+  if (now < Date.parse(task.failedAt) + 1000 * 2 ** task.attempt) throw taskError('Wait before retry.', 409, 'retry-backoff')
+  if (task.attempt >= 4) throw taskError('Task retry limit reached.', 409, 'retry-limit')
   task.attempt += 1
   task.attemptId = randomUUID()
   task.deliveryId = null
@@ -483,7 +506,7 @@ export function retryTask(data, id, { actor, role = 'agent', now = Date.now(), m
   task.acknowledgedAt = null
   task.startedAt = null
   task.unknownAt = null
-  task.expiresAt = new Date(now + DEFAULT_TASK_TTL_MS).toISOString()
+  task.approval = { state: task.approvalRequired ? 'pending' : 'not-required', fingerprint: envelope(task), approvedAt: null, approvedBy: null }
   transition(task, 'queued', actor || 'owner', new Date(now).toISOString(), 'retry attempt ' + task.attempt)
   return { task: publicTask(task), changed: true }
 }
@@ -498,18 +521,16 @@ export function markTaskUnknown(data, id, { actor = 'system', note = '', now = D
 export function approveTask(data, id, { fingerprint, now = Date.now(), actor = 'owner' } = {}) {
   const task = findTask(data, id)
   if (!task.approvalRequired) throw taskError('This task does not require approval.', 409, 'approval-not-required')
-  if (task.approval.state === 'approved') return { task: publicTask(task), changed: false }
+  if (task.state !== 'queued' || now >= Date.parse(task.expiresAt)) throw taskError('Not pending.', 409, 'invalid-task-transition')
   if (task.state === 'cancelled' || task.state === 'expired') throw taskError('Task is no longer awaiting approval.', 409, 'invalid-task-transition')
   if (task.approval.state === 'denied') throw taskError('Task was denied.', 409, 'task-denied')
   const expected = task.approval.fingerprint
-  const current = taskFingerprint({
-    id: task.id, sender: task.sender, recipient: task.recipient,
-    capabilityScope: task.capabilityScope, payload: task.payload, correlationId: task.correlationId,
-  })
+  const current = envelope(task)
   if (!expected || current !== expected) throw taskError('Task content changed after approval was requested.', 409, 'approval-fingerprint-mismatch')
   if (typeof fingerprint !== 'string' || fingerprint !== expected) {
     throw taskError('Approval must name the exact task fingerprint.', 400, 'approval-fingerprint-required')
   }
+  if (task.approval.state === 'approved') return { task: publicTask(task), changed: false }
   task.approval = { state: 'approved', fingerprint: expected, approvedAt: new Date(now).toISOString(), approvedBy: actor }
   transition(task, 'queued', actor, new Date(now).toISOString(), 'owner approved exact task fingerprint')
   return { task: publicTask(task), changed: true, approved: true }
@@ -519,7 +540,7 @@ export function denyTask(data, id, { actor = 'owner', now = Date.now(), reason =
   const task = findTask(data, id)
   if (!task.approvalRequired) throw taskError('This task does not require approval.', 409, 'approval-not-required')
   if (task.approval.state === 'denied' && task.state === 'cancelled') return { task: publicTask(task), changed: false }
-  if (task.approval.state === 'approved') throw taskError('An approved task cannot be denied.', 409, 'invalid-task-transition')
+  if (task.state !== 'queued' || task.approval.state === 'approved') throw taskError('An approved task cannot be denied.', 409, 'invalid-task-transition')
   task.approval = { ...task.approval, state: 'denied', approvedAt: new Date(now).toISOString(), approvedBy: actor }
   transition(task, 'cancelled', actor, new Date(now).toISOString(), reason ? String(reason).slice(0, 500) : 'owner denied task approval')
   return { task: publicTask(task), changed: true, denied: true }

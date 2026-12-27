@@ -515,6 +515,11 @@ export async function startRumeServer(options = {}) {
   })
 
   async function handleMcp(req, res, method, url) {
+    const relay = url.pathname === '/relay/mcp'
+    if (relay && (env.HABIFF_RUME_TASK_RELAY !== '1' || !isLoopbackAddress(bindHost) ||
+        !isLoopbackAddress(req.socket.remoteAddress) || req.headers.origin || url.search)) {
+      return sendError(res, 403, 'Private relay unavailable.', 'relay-disabled')
+    }
     const token = readBearer(req)
     let name = ''
     let key = ''
@@ -525,7 +530,7 @@ export async function startRumeServer(options = {}) {
         break
       }
     }
-    if (!name && tokenMatches(agentKey, token)) {
+    if (!relay && !name && tokenMatches(agentKey, token)) {
       key = agentKey
       name = String(req.headers['x-rume-agent'] || url.searchParams.get('agent') || '').trim().toLowerCase()
       if (!name) return sendError(res, 400, 'Name the agent with ?agent=<name> or an X-Rume-Agent header.', 'agent-required')
@@ -539,7 +544,7 @@ export async function startRumeServer(options = {}) {
     if (method === 'DELETE') {
       const session = mcpSessions.get(sessionId)
       if (!session) return sendError(res, 404, 'MCP session not found.', 'session-not-found')
-      if ((session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
+      if ((session.relay !== relay || session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
       session.bridge.close()
       mcpSessions.delete(sessionId)
       res.writeHead(204, securityHeaders())
@@ -549,8 +554,13 @@ export async function startRumeServer(options = {}) {
     const body = await readJsonBody(req).catch((error) => {
       throw error
     })
+    if (relay && (!['initialize', 'notifications/initialized', 'ping', 'tools/list', 'tools/call'].includes(body.method) ||
+        (body.method === 'tools/call' && body.params?.name !== 'rume_task'))) {
+      return sendError(res, 403, 'Relay accepts task tools only.', 'relay-forbidden')
+    }
     let session = sessionId ? mcpSessions.get(sessionId) : null
-    if (session && (session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
+    if (sessionId && !session) return sendError(res, 404, 'MCP session not found.', 'session-not-found')
+    if (session && (session.relay !== relay || session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
     let newSession = ''
     if (!session) {
       const profile = {
@@ -560,12 +570,15 @@ export async function startRumeServer(options = {}) {
         client: String(req.headers['x-rume-client'] || url.searchParams.get('client') || 'remote-mcp').slice(0, 40),
       }
       const client = new RumeClient({ url: boundAddress().base, agentKey: key })
-      session = { name, bound: key !== agentKey, bridge: new RumeBridge({ client, profile, version, log: logger }), lastUsed: Date.now() }
+      session = { name, relay, bound: key !== agentKey, bridge: new RumeBridge({ client, profile, version, log: logger }), lastUsed: Date.now() }
       newSession = randomUUID()
       mcpSessions.set(newSession, session)
     }
     session.lastUsed = Date.now()
     const reply = await respondMcp(session.bridge, body, { version })
+    if (relay && body.method === 'tools/list' && reply?.result?.tools) {
+      reply.result.tools = reply.result.tools.filter(tool => tool.name === 'rume_task')
+    }
     const headers = { ...securityHeaders(), 'Cache-Control': 'no-store' }
     if (newSession) headers['Mcp-Session-Id'] = newSession
     if (!reply) {
@@ -577,6 +590,10 @@ export async function startRumeServer(options = {}) {
     res.end(text)
   }
 
+  const deadlines = setInterval(() => {
+    try { store.reconcileTasks() } catch { logger('Task deadline persistence failed; will retry.') }
+  }, 1000)
+  deadlines.unref()
   const sessionSweep = setInterval(() => {
     const cutoff = Date.now() - 60 * 60 * 1000
     for (const [id, session] of mcpSessions) {
@@ -615,7 +632,7 @@ export async function startRumeServer(options = {}) {
     }
 
     // --- Remote MCP (streamable HTTP, JSON responses) for cloud and remote agents ---
-    if (path === '/mcp') return handleMcp(req, res, method, url)
+    if (path === '/mcp' || path === '/relay/mcp') return handleMcp(req, res, method, url)
 
     // --- Static owner room (public files; the API inside needs the owner token) ---
     if (!path.startsWith('/api/')) {
@@ -670,6 +687,9 @@ export async function startRumeServer(options = {}) {
     switch (path) {
       case '/api/tasks': {
         requireAny()
+        if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {
+          throw new RumeError('Use the loopback task service.', 403, 'local-required')
+        }
         if (method !== 'POST') return methodNotAllowed('POST')
         const body = await readJsonBody(req)
         try {
@@ -1134,6 +1154,7 @@ export async function startRumeServer(options = {}) {
     if (closing) return closing
     closing = new Promise((resolve) => {
       waker?.close()
+      clearInterval(deadlines)
       clearInterval(sessionSweep)
       for (const session of mcpSessions.values()) session.bridge.close()
       mcpSessions.clear()

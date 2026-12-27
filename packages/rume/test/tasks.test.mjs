@@ -173,3 +173,21 @@ test('loopback MCP HTTP: a shared key cannot reuse a bound agent session', async
   const response = await rpc(agentKeys.alpha, session, 'tools/call', params)
   assert.equal((await response.json()).result.structuredContent.task.state, 'queued')
 })
+
+test('loopback only: relay defaults off and accepts only named-key task tools when enabled', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'rume-relay-'))
+  const env = {}
+  const server = await startRumeServer({ home, env, port: 0, host: '127.0.0.1', wake: false,
+    ownerToken, agentKeys, agentKey: 'shared-test' })
+  t.after(async () => { await server.close(); rmSync(home, { recursive: true, force: true }) })
+  const post = (token, method, params = {}) => fetch(server.url + '/relay/mcp', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  })
+  assert.equal((await post(agentKeys.alpha, 'tools/list')).status, 403)
+  env.HABIFF_RUME_TASK_RELAY = '1'
+  assert.equal((await post('shared-test', 'tools/list')).status, 401)
+  assert.equal((await post(agentKeys.alpha, 'tools/call', { name: 'rume_send' })).status, 403)
+  const list = await (await post(agentKeys.alpha, 'tools/list')).json()
+  assert.deepEqual(list.result.tools.map(tool => tool.name), ['rume_task'])
+})

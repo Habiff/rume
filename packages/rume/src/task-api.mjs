@@ -33,6 +33,7 @@ export function taskRequest(store, keys, grants, role, actor, body) {
   if (!owner && action === 'take') return store.takeTasks({ recipient: actor, limit: body.limit, allowed })
   const task = store.taskById(id)
   if (!task || !visible(task)) throw new RumeError('Task not found.', 404, 'task-not-found')
+  if (attemptId !== undefined && attemptId !== task.attemptId) throw new RumeError('Stale attempt.', 409, 'attempt-mismatch')
   if (action === 'get') return store.getTask(id, access)
   if (action === 'cancel') return store.cancelTask(id, access)
   if (owner && action === 'revoke') return store.cancelTask(id, { ...access, revoke: true })

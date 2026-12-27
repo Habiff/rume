@@ -135,7 +135,7 @@ export function createEmptyData(nowIso) {
   return {
     version: DATA_VERSION,
     workspace: { id: randomUUID(), name: 'Habiff Rume', createdAt: nowIso },
-    settings: { paused: false, defaultAgent: null },
+    settings: { paused: false, defaultAgent: null, pauseAudit: [] },
     agents: {},
     channels: [{ name: 'general', topic: GENERAL_TOPIC, createdAt: nowIso }],
     messages: [],
@@ -387,6 +387,7 @@ export class RumeStore {
       },
       settings: {
         paused: !!raw.settings?.paused,
+        pauseAudit: Array.isArray(raw.settings?.pauseAudit) ? raw.settings.pauseAudit.slice(-100) : [],
         defaultAgent: typeof raw.settings?.defaultAgent === 'string' && raw.settings.defaultAgent ? raw.settings.defaultAgent : null,
       },
       agents: {},
@@ -481,7 +482,7 @@ export class RumeStore {
   }
 
   /** Persist, bump seq, and notify listeners (owner SSE stream). */
-  touch() {
+  persist() {
     try {
       const next = JSON.stringify(this.data)
       this.write()
@@ -490,6 +491,10 @@ export class RumeStore {
       this.data = JSON.parse(this.committed)
       throw new RumeError('Storage write failed. Check the receipt before retrying.', 503, 'storage-failure')
     }
+  }
+
+  touch() {
+    this.persist()
     this.seq += 1
     try {
       this.onChange(this.seq)
@@ -683,7 +688,7 @@ export class RumeStore {
   heartbeat(name) {
     const agent = this.requireAgent(name)
     agent.lastSeen = this.iso()
-    this.write()
+    this.persist()
     return { ok: true, online: !agent.archived }
   }
 
@@ -861,6 +866,8 @@ export class RumeStore {
     if (typeof paused !== 'boolean') throw new RumeError('paused must be true or false.', 400, 'invalid-paused')
     if (this.data.settings.paused !== paused) {
       this.data.settings.paused = paused
+      this.data.settings.pauseAudit.push({ at: this.iso(), actor: 'owner', paused })
+      this.data.settings.pauseAudit = this.data.settings.pauseAudit.slice(-100)
       this.touch()
     }
     return { paused: this.data.settings.paused }
@@ -1419,7 +1426,7 @@ export class RumeStore {
         })
       }
       this.touch()
-    } else this.write()
+    } else this.persist()
     return { messages, count: messages.length }
   }
 
@@ -1726,6 +1733,7 @@ export class RumeStore {
       agents: this.sortedAgents(at).map((agent) => this.publicAgent(agent, { at })),
       messages: this.data.messages,
       deliveries: this.data.deliveries,
+      pauseAudit: this.data.settings.pauseAudit,
       tasks: this.data.tasks,
       taskStats: this.taskStats(),
       meter: this.data.meter,

@@ -125,6 +125,12 @@ export function normalizeTask(raw) {
   try { payload = normalizePayload(raw.payload) } catch { return null }
   let capabilityScope
   try { capabilityScope = normalizeCapabilities(raw.capabilityScope) } catch { return null }
+  if (typeof raw.approvalRequired !== 'boolean' || !Number.isInteger(raw.attempt) || raw.attempt < 0 || raw.attempt > 4 ||
+      !raw.fingerprint || typeof raw.correlationId !== 'string' || !raw.correlationId || !Array.isArray(raw.timeline) ||
+      (raw.approvalRequired && !['pending', 'approved', 'denied'].includes(raw.approval?.state)) ||
+      (raw.approvalRequired && raw.approval.state === 'approved' && (raw.approval.approvedBy !== 'owner' ||
+        !raw.timeline.some(e => e.actor === 'owner' && e.attemptId === raw.attemptId && e.at === raw.approval.approvedAt))) ||
+      (!raw.approvalRequired && raw.approval?.state !== 'not-required')) return null
   if (!TASK_STATES.includes(raw.state) || !Number.isFinite(Date.parse(raw.expiresAt)) || !raw.attemptId ||
       !raw.timeline?.length || raw.timeline.at(-1).state !== state || raw.approval?.fingerprint !== envelope(raw) ||
       (state === 'completed' && !raw.result)) return null
@@ -220,7 +226,7 @@ function transition(task, state, actor, at, note) {
 export function createTask(data, input = {}, { now = Date.now(), sender = '', role = 'agent' } = {}) {
   const at = new Date(now).toISOString()
   try {
-    if (!Array.isArray(data.tasks)) data.tasks = []
+    if (!Array.isArray(data.tasks)) throw taskError('Invalid task storage.', 503, 'storage-failure')
     const from = role === 'owner' ? 'owner' : cleanText(input.from || sender, 40, 'from', 'from-required')
     if (role === 'agent' && from !== sender) throw taskError('Sender identity does not match the authenticated agent.', 403, 'sender-mismatch')
     const recipient = cleanText(input.to || input.recipient, 40, 'recipient', 'recipient-required').toLowerCase()
@@ -459,7 +465,10 @@ export function failTask(data, id, { actor, attemptId, failure, now = Date.now()
   const task = findTask(data, id)
   if (task.recipient !== actor) throw taskError('Only the addressed recipient may fail this task.', 403, 'recipient-required')
   if (!approved(task) || attemptId !== task.attemptId) throw taskError('Invalid or stale attempt.', 409, 'attempt-mismatch')
-  if (task.state === 'failed') return { task: publicTask(task), changed: false }
+  if (task.state === 'failed') {
+    if (stable(task.failure) !== stable(failure ?? {})) throw taskError('Conflicting failure.', 409, 'failure-conflict')
+    return { task: publicTask(task), changed: false }
+  }
   if (TERMINAL.has(task.state)) throw taskError('Task is already terminal.', 409, 'invalid-task-transition')
   if (expireIfNeeded(task, now)) return { task: publicTask(task), changed: true }
   if (!['acknowledged', 'running', 'unknown'].includes(task.state)) throw taskError('Task not accepted.', 409, 'invalid-task-transition')

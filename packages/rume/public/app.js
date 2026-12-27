@@ -3272,6 +3272,18 @@ function renderTaskRoom(state) {
   const list = document.getElementById('task-items')
   const expanded = new Set([...list.querySelectorAll('details[open]')].map(node => node.dataset.id))
   list.replaceChildren()
+  if (state.pauseAudit?.length) {
+    const audit = document.createElement('details')
+    const heading = document.createElement('summary')
+    heading.textContent = 'Owner pause history'
+    audit.append(heading)
+    for (const event of [...state.pauseAudit].reverse()) {
+      const line = document.createElement('p')
+      line.textContent = event.at + (event.paused ? ' · Paused' : ' · Resumed')
+      audit.append(line)
+    }
+    list.append(audit)
+  }
   for (const task of [...tasks].reverse()) {
     const row = document.createElement('details')
     row.dataset.id = task.id

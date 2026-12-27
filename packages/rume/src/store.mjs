@@ -73,11 +73,19 @@ function normalizeExplicitTo(to) {
   if (typeof to !== 'string' && !Array.isArray(to)) {
     throw new RumeError('to must be an agent name or an array of agent names.', 400, 'invalid-to')
   }
-  const items = Array.isArray(to) ? to : to.split(/[,\s]+/)
   if (Array.isArray(to) && to.length > 10) {
     throw new RumeError('Address at most 10 recipients in one message.', 400, 'too-many-recipients')
   }
-  if (!items.length || (items.length === 1 && items[0] === '')) return []
+  // An explicitly empty string or array means no explicit address. Any other
+  // supplied value must produce at least one real name; malformed input must
+  // never silently fall through to thread/default/room routing.
+  if (typeof to === 'string' && to.length === 0) return []
+  if (Array.isArray(to) && to.length === 0) return []
+  const source = typeof to === 'string' ? to.trim() : to
+  if (typeof source === 'string' && !source) {
+    throw new RumeError('to must contain at least one non-empty agent name.', 400, 'invalid-to')
+  }
+  const items = Array.isArray(source) ? source : source.split(/[,\s]+/)
   const out = []
   const seen = new Set()
   for (const raw of items) {
@@ -86,7 +94,6 @@ function normalizeExplicitTo(to) {
     }
     const name = raw.trim().replace(/^@+/, '').toLowerCase()
     if (!name) {
-      // A supplied non-empty `to` must never silently become "no address".
       throw new RumeError('to must contain at least one non-empty agent name.', 400, 'invalid-to')
     }
     if (seen.has(name)) continue

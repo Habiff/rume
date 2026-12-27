@@ -397,6 +397,11 @@ test('RUME-004 durable addressed handoff persists explicit recipients and reject
     assert.deepEqual(online.json.notWakeable, [])
     assert.equal(online.json.deliveries.length, 1)
 
+    // Whitespace-padded names normalize; empty entries do not fall through.
+    const padded = await ctx.owner('POST', '/api/messages', { text: 'padded handoff', to: ' online-worker ' })
+    assert.equal(padded.status, 200, padded.text)
+    assert.deepEqual(padded.json.message.to, ['online-worker'])
+
     // Mixed explicit recipient and @mention deduplicates delivery and warning.
     ctx.offline('online-worker')
     const mixed = await ctx.owner('POST', '/api/messages', { text: '@online-worker please take this', to: ['online-worker'] })
@@ -426,6 +431,7 @@ test('RUME-004 durable addressed handoff persists explicit recipients and reject
       ['@', 'invalid-to'],
       [['@@'], 'invalid-to'],
       ['   ', 'invalid-to'],
+      [[''], 'invalid-to'],
       [{}, 'invalid-to'],
       [[42], 'invalid-to'],
       [[null], 'invalid-to'],

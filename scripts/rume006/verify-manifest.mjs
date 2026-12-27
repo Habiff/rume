@@ -24,6 +24,9 @@ assert.equal(manifest.schema, 'rume006-successor-freeze/v1')
 assert.equal(manifest.selfHash, 'excluded-use-RUME006_MANIFEST_SHA')
 assert.equal(manifest.candidate?.commit, null, 'committed manifest must not claim its own final commit')
 assert.equal(manifest.candidate?.tree, null, 'committed manifest must not claim its own final tree')
+assert.equal(manifest.candidate?.predecessor?.commit, 'df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e')
+assert.equal(manifest.candidate?.predecessor?.tree, 'd0c00802209407854c78bc6bfbc677b933762ba8')
+assert.equal(manifest.candidate?.predecessor?.manifestSha256, '8d6e013c3e3d15f3ea4f572a37c7972dce7cad9e4386822793b8abd28696e841')
 assert.equal(manifest.parent?.commit, 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee')
 assert.equal(manifest.parent?.tree, '7d48fe691bdf00592c056c6333494530fd99c987')
 assert.equal(manifest.sourceBase?.commit, 'cdb5b8748297bc6a11ecda8dfe445c12cca62bee')
@@ -40,24 +43,7 @@ const git = (args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 assert.equal(git(['rev-parse', 'HEAD']), expectedSha, 'HEAD differs from exact successor')
 assert.equal(git(['rev-parse', 'HEAD^{tree}']), expectedTree, 'tree differs from exact successor')
 assert.equal(git(['status', '--porcelain=v1']), '', 'working tree is not clean')
-if (phase === 'ancestry') {
-  const merge = manifest.consolidatedMerge?.commit
-  assert.match(merge || '', /^[0-9a-f]{40}$/, 'consolidated merge commit is missing')
-  const parents = git(['show', '-s', '--format=%P', merge]).split(/\s+/).filter(Boolean)
-  assert.equal(parents.length, 2, 'ancestry verification expects the consolidated merge commit')
-  assert.deepEqual(parents, [
-    manifest.consolidatedMerge.firstParent,
-    manifest.consolidatedMerge.secondParent,
-  ], 'consolidated merge parent order differs')
-  assert.equal(git(['rev-parse', `${merge}^{tree}`]), manifest.consolidatedMerge.tree, 'consolidated merge tree differs')
-  assert.equal(git(['rev-parse', `${parents[0]}^{tree}`]), '7d48fe691bdf00592c056c6333494530fd99c987')
-  assert.equal(git(['rev-parse', `${parents[1]}^{tree}`]), '8e03c5fd8ac9c4e322ed2f6b80107502a58702db')
-  assert.equal(git(['merge-base', merge, 'HEAD']), merge, 'consolidated merge is not an ancestor of HEAD')
-  assert.equal(git(['merge-base', parents[1], 'HEAD']), parents[1], 'helper parent is not an ancestor of this merge')
-  assert.equal(git(['rev-parse', `${manifest.sourceBase.commit}^{tree}`]), manifest.sourceBase.tree)
-} else {
-  assert.equal(['pre-install', 'post-install', 'offline'].includes(phase), true, 'phase must be pre-install, post-install, offline, or ancestry')
-}
+assert.equal(['pre-install', 'post-install', 'offline'].includes(phase), true, 'phase must be pre-install, post-install, or offline')
 
 const required = [
   'package.json',
@@ -74,6 +60,7 @@ const required = [
   'docs/architecture.md',
   'docs/usage.md',
   'scripts/rume006/rume004.patch',
+  'scripts/rume006/freeze-manifest-v2.json',
   'scripts/rume006/run-gate.sh',
   'scripts/rume006/emit-correlation.sh',
   'scripts/rume006/model-manager-boundary.mjs',
@@ -106,7 +93,10 @@ assert.equal(manifest.sourceIdentity?.final5SourceDeltaPresent, true)
 assert.equal(manifest.sourceIdentity?.final5PreservedBlobs, true)
 assert.equal(manifest.sourceIdentity?.controlledMergeDeltas, true)
 assert.equal(manifest.sourceIdentity?.consolidatedMergeAncestor, '17646e67a5047b0008acbd1e58576faba61aba5c')
-assert.equal(manifest.sourceIdentity?.optionalFullHistoryPhase, 'ancestry')
+assert.equal(manifest.sourceIdentity?.optionalFullHistoryPhase, null)
+assert.equal(manifest.sourceIdentity?.supersededManifest?.path, 'scripts/rume006/freeze-manifest-v2.json')
+assert.equal(manifest.sourceIdentity?.supersededManifest?.status, 'SUPERSEDED_BY_V3_DO_NOT_USE_FOR_ADMISSION')
+assert.equal(manifest.sourceIdentity?.supersededManifest?.actualPredecessor, 'df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e')
 for (const [file, expected] of Object.entries(manifest.parent.preservedBlobs || {})) {
   assert.equal(hashes[file], expected, `final5 preserved blob differs: ${file}`)
 }

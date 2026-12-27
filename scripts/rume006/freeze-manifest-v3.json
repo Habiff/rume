@@ -8,7 +8,12 @@
   "candidate": {
     "commit": null,
     "tree": null,
-    "note": "The final commit/tree is recorded in the external receipt because a commit cannot contain its own SHA."
+    "predecessor": {
+      "commit": "df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e",
+      "tree": "d0c00802209407854c78bc6bfbc677b933762ba8",
+      "manifestSha256": "8d6e013c3e3d15f3ea4f572a37c7972dce7cad9e4386822793b8abd28696e841"
+    },
+    "note": "The final commit/tree is recorded in the external exact-successor receipt because a commit cannot contain its own SHA. The predecessor is exact and was private-Gitea published before this correction."
   },
   "parent": {
     "commit": "cdb5b8748297bc6a11ecda8dfe445c12cca62bee",
@@ -102,8 +107,7 @@
     "phases": [
       "pre-install",
       "post-install",
-      "offline",
-      "ancestry"
+      "offline"
     ],
     "exactHeadTreeCleanAndPackageLock": true,
     "final5SourceDeltaPresent": true,
@@ -111,7 +115,13 @@
     "controlledMergeDeltas": true,
     "consolidatedMergeAncestor": "17646e67a5047b0008acbd1e58576faba61aba5c",
     "portableOffline": "exact HEAD/tree/manifest/blob hashes; no historical object reads",
-    "optionalFullHistoryPhase": "ancestry"
+    "fullHistoryAncestry": "proven separately from the runtime verifier in the external exact-successor receipt",
+    "optionalFullHistoryPhase": null,
+    "supersededManifest": {
+      "path": "scripts/rume006/freeze-manifest-v2.json",
+      "status": "SUPERSEDED_BY_V3_DO_NOT_USE_FOR_ADMISSION",
+      "actualPredecessor": "df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e"
+    }
   },
   "correlationContract": {
     "beginMarker": "RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C",
@@ -225,6 +235,10 @@
       "bytes": 7772,
       "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
     },
+    "scripts/rume006/freeze-manifest-v2.json": {
+      "bytes": 3631,
+      "sha256": "6dc482968208d0ec05d3b928a5878c052ada6405235245be19f36c05c387b115"
+    },
     "scripts/rume006/run-gate.sh": {
       "bytes": 4955,
       "sha256": "8e64d6b8793b64041fc7cf7c8a63ab559a47a40202af068139754443d765e9d1"
@@ -262,12 +276,12 @@
       "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
     },
     "scripts/rume006/generate-manifest.mjs": {
-      "bytes": 7938,
-      "sha256": "2e7677e70e157787e19f0d0da4fc7daaa06c5e1e92e49cb98f70cbcca0828812"
+      "bytes": 8620,
+      "sha256": "646056179ade85e9ceca45a9b80bcea7e2ddaba50612f281e14d80486a6943cf"
     },
     "scripts/rume006/verify-manifest.mjs": {
-      "bytes": 8197,
-      "sha256": "7f40f6333a3071455146b5f7f3fd2585039bca61e4d3f2d26ce6173abf2cd221"
+      "bytes": 7704,
+      "sha256": "79ad4ad1ff3c9c0b82eedbfa9ae7982036516442548b36b209e8ee549098be7f"
     },
     "scripts/rume006/verify-manager-chain.mjs": {
       "bytes": 3731,

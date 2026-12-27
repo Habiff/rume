@@ -8,7 +8,7 @@
 // No live providers, no real remote endpoints, no secrets, no spend.
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -274,6 +274,7 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     agentKeys: { alpha: KEY_ALPHA, worker: KEY_WORKER, beta: KEY_BETA },
   })
   try {
+    assert.equal(ctx.server.store.agentDeliveryLimit, 3)
     await ctx.register('alpha', KEY_ALPHA)
     await ctx.register('worker', KEY_WORKER)
     await ctx.register('beta', KEY_BETA)
@@ -586,9 +587,11 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(finalStatus.json.replies[0].text, rNonce)
     assert.equal(correlation.length, 2)
     const evidenceDir = process.env.RUME006_EVIDENCE_DIR || '/tmp/rume006-evidence'
-    mkdirSync(evidenceDir, { recursive: true })
+    const correlationDir = process.env.RUME006_CORRELATION_OUT || evidenceDir
+    mkdirSync(correlationDir, { recursive: true })
+    const outputPath = process.env.RUME006_CORRELATION_PATH || join(correlationDir, 'correlation.jsonl')
     writeFileSync(
-      `${evidenceDir}/correlation.jsonl`,
+      outputPath,
       correlation.map((entry) => JSON.stringify(entry)).join('\n') + '\n',
       'utf8',
     )

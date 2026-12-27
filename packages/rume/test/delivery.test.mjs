@@ -367,6 +367,48 @@ test('NOT_WAKEABLE fallback is truthful and keeps a live-inbox path', async () =
   }
 })
 
+test('RUME-004 durable addressed handoff persists to and rejects invalid recipients', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'rume-handoff-'))
+  let ctx = await start({ home })
+  try {
+    await ctx.register('alice')
+    await ctx.register('bob')
+    await ctx.register('arch')
+    ctx.server.store.data.agents.arch.archived = true
+    await ctx.owner('POST', '/api/control', { defaultAgent: 'alice' })
+    ctx.offline('bob')
+
+    const sent = await ctx.owner('POST', '/api/messages', { text: 'handoff', to: ['bob', '@bob'] })
+    assert.equal(sent.status, 200)
+    assert.deepEqual(sent.json.message.to, ['bob'])
+    assert.equal(sent.json.routed, 'to')
+    assert.equal(sent.json.deliveries.length, 1)
+    assert.equal(sent.json.deliveries[0].recipient, 'bob')
+    assert.deepEqual(sent.json.notWakeable, [{ recipient: 'bob', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' }])
+
+    const n = ctx.server.store.data.messages.length
+    for (const [to, code] of [[['ghost'], 'unknown-recipient'], [['arch'], 'archived-recipient'], [{}, 'invalid-to'], [Array.from({ length: 11 }, (_, i) => `a${i}`), 'too-many-recipients']]) {
+      const r = await ctx.owner('POST', '/api/messages', { text: 'x', to })
+      assert.equal(r.status, 400)
+      assert.equal(r.json.code, code)
+    }
+    assert.equal(ctx.server.store.data.messages.length, n)
+
+    const id = sent.json.message.id
+    await ctx.close()
+    ctx = await start({ home })
+    const st = await ctx.owner('GET', `/api/messages/status?id=${encodeURIComponent(id)}`)
+    assert.deepEqual(st.json.message.to, ['bob'])
+    assert.equal(st.json.deliveries[0].state, 'queued')
+    const inbox = await ctx.agent('GET', '/api/inbox?agent=bob')
+    assert.equal(inbox.json.count, 1)
+    assert.deepEqual(inbox.json.messages[0].to, ['bob'])
+  } finally {
+    await ctx.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('resolving a thread cancels queued deliveries and pending wake work', async () => {
   const calls = []
   const backendImpl = async () => { calls.push(1); return { ok: true, text: 'late', inputTokens: 1, outputTokens: 1, totalTokens: 2 } }

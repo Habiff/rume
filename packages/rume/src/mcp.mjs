@@ -87,6 +87,12 @@ function clampInt(value, min, max, fallback) {
 function mapReceipts(response) {
   const message = response?.message || {}
   const deliveries = Array.isArray(response?.deliveries) ? response.deliveries : []
+  const blocked = Array.isArray(response?.blocked) ? response.blocked : []
+  const blockedRecipients = new Set(blocked.map((b) => b.recipient))
+  const queuedRecipients = new Set(deliveries.filter((d) => d.state === 'queued').map((d) => d.recipient))
+  const notWakeable = (Array.isArray(response?.notWakeable) ? response.notWakeable : []).filter(
+    (entry) => entry && queuedRecipients.has(entry.recipient) && !blockedRecipients.has(entry.recipient),
+  )
   return {
     ok: true,
     id: message.id || response?.id || null,
@@ -98,6 +104,7 @@ function mapReceipts(response) {
     resolved: !!message.resolved,
     paused: !!message.paused,
     loopBlocked: !!message.loopBlocked,
+    to: Array.isArray(message.to) ? message.to : [],
     deliveries: deliveries.map((d) => ({
       recipient: d.recipient,
       state: d.state,
@@ -105,20 +112,25 @@ function mapReceipts(response) {
     })),
     unknown: message.unknown || [],
     archived: message.archived || [],
-    blocked: response?.blocked || [],
-    notWakeable: response?.notWakeable || [],
-    ...(Array.isArray(response?.notWakeable) && response.notWakeable.length
+    blocked,
+    notWakeable,
+    ...(notWakeable.length
       ? {
           fallback:
             'Recipient is offline and NOT_WAKEABLE. The message is queued for a live inbox; ask the owner to add a wake target or choose another agent.',
         }
       : {}),
-    ...(Array.isArray(response?.deliveries) && response.deliveries.length === 0 && !message.paused
+    ...(deliveries.length === 0 && blocked.length > 0 && !message.paused
       ? {
           note:
-            'Saved with no agent delivery. Mention a registered agent with @name or pass to, or ask the owner to check the pause setting.',
+            'Delivery was blocked by loop protection or rate limit and was not queued for a live inbox.',
         }
-      : {}),
+      : deliveries.length === 0 && !message.paused
+        ? {
+            note:
+              'Saved with no agent delivery. Mention a registered agent with @name or pass to, or ask the owner to check the pause setting.',
+          }
+        : {}),
   }
 }
 
@@ -576,7 +588,7 @@ export class RumeBridge {
     const body = addressText(text, recipients)
     const channel = args.channel ? String(args.channel).trim() : this.profile.channel || 'general'
     const response = await this.client.sendMessage(
-      { text: body, channel, from: this.profile.name },
+      { text: body, channel, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
       'agent',
     )
     return mapReceipts(response)
@@ -617,7 +629,7 @@ export class RumeBridge {
     const body = addressText(text, recipients)
     const channel = args.channel ? String(args.channel).trim() : root.channel || this.profile.channel || 'general'
     const response = await this.client.sendMessage(
-      { text: body, channel, replyTo: messageId, from: this.profile.name },
+      { text: body, channel, replyTo: messageId, from: this.profile.name, ...(recipients.length ? { to: recipients } : {}) },
       'agent',
     )
     return {
@@ -652,6 +664,7 @@ export class RumeBridge {
         channel: m.channel || 'general',
         from: m.author,
         authorRole: m.authorRole || 'agent',
+        to: Array.isArray(m.to) ? m.to : [],
         replyTo: m.replyTo || null,
         replyToAuthor: m.replyToAuthor || null,
         createdAt: m.createdAt || null,
@@ -695,6 +708,7 @@ export class RumeBridge {
         channel: root.channel,
         author: root.author,
         authorRole: root.authorRole,
+        to: Array.isArray(root.to) ? root.to : [],
         text: root.text,
         createdAt: root.createdAt,
         replyTo: root.replyTo || null,

@@ -52,23 +52,13 @@ source_identity() {
     RUME006_SHA="$EXPECTED_SHA" \
     RUME006_TREE="$EXPECTED_TREE" \
     RUME006_MANIFEST_SHA="$EXPECTED_MANIFEST" \
-    node scripts/rume006/verify-manifest.mjs scripts/rume006/freeze-manifest-v3.json "$phase"
+    node scripts/rume006/verify-manifest.mjs scripts/rume006/freeze-manifest-v3.json "$phase" >/dev/null
+  printf 'IDENTITY phase=%s head=%s tree=%s manifest=%s files=%s clean=true\n' \
+    "$phase" "$EXPECTED_SHA" "$EXPECTED_TREE" "$EXPECTED_MANIFEST" "$(node -e "const m=require('./scripts/rume006/freeze-manifest-v3.json');process.stdout.write(String(Object.keys(m.files).length))")"
 }
 
 emit_correlation() {
-  printf 'CORRELATION_READBACK '
-  cat "$CORRELATION_OUT/correlation-readback.json"
-  printf 'CORRELATION_RAW_SHA256 '
-  sha256sum "$CORRELATION_OUT/correlation.jsonl" | cut -d' ' -f1
-  printf 'CORRELATION_RAWCOPY_SHA256 '
-  sha256sum "$OUT/correlation.raw.jsonl" | cut -d' ' -f1
-  # Emit the complete marked JSONL before later stage output so manager-log
-  # truncation cannot remove the END marker or any JSONL byte.
-  echo RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C
-  cat "$CORRELATION_OUT/correlation.jsonl"
-  echo RUME006_CORRELATION_JSONL_END_V3_6C4E478C
-  printf 'CORRELATION_SYNTHETIC_RUN_ID=%s\n' "$SYNTHETIC_RUN_ID"
-  printf 'CORRELATION_MANAGER_LIMIT=%s\n' "$MANAGER_LOG_LIMIT"
+  bash scripts/rume006/emit-correlation.sh "$CORRELATION_OUT" "$OUT" "$SYNTHETIC_RUN_ID" "$MANAGER_LOG_LIMIT"
 }
 
 # G0 is intentionally separate from behavior and package acceptance.

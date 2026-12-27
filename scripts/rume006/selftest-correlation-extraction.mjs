@@ -12,6 +12,8 @@ const outDir = resolve(process.argv[2] || 'correlation-extraction-selftest')
 mkdirSync(outDir, { recursive: true })
 const here = fileURLToPath(new URL('.', import.meta.url))
 const extractor = join(here, 'extract-correlation.mjs')
+const runId = process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001'
+assert.ok(runId.length > 0, 'RUME006_HARNESS_JOB_ID must not be empty')
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex')
@@ -21,7 +23,7 @@ function sha256(value) {
 // formatting and offline extraction only; it is not AWS runtime evidence.
 const rows = [
   {
-    jobId: 'synthetic-rume006-job-0001',
+    jobId: runId,
     questionNonce: 'r6-14-question-nonce',
     resultNonce: null,
     questionId: '11111111-1111-4111-8111-111111111111',
@@ -33,7 +35,7 @@ const rows = [
     observedAt: '2026-12-27T07:00:00.000Z',
   },
   {
-    jobId: 'synthetic-rume006-job-0001',
+    jobId: runId,
     questionNonce: 'r6-10-question-nonce',
     resultNonce: 'r6-15-result-nonce',
     questionId: '44444444-4444-4444-8444-444444444444',
@@ -51,7 +53,7 @@ const readback = {
   v: 1,
   ok: true,
   san: true,
-  job: 'synthetic-rume006-job-0001',
+  job: runId,
   bytes: raw.length,
   sha256: rawSha,
   lines: 2,
@@ -65,36 +67,45 @@ const managerPrefix = [
   'BUILD_BOX_BUILD_START',
   'G0_NOOP_STOP_DRAIN_BEGIN',
   'G0_NOOP_STOP_DRAIN=OK wait_rc=143',
-  'SOURCE_OK=synthetic-only TREE=synthetic-only BASE=synthetic-only',
-  'FREEZE_HASHES_OK synthetic-only',
+  'IDENTITY phase=pre-install head=synthetic tree=synthetic manifest=synthetic files=20 clean=true',
   'SYNTAX_OK',
   'STAGE_OK=npm-ci RC=0',
+  'IDENTITY phase=post-install head=synthetic tree=synthetic manifest=synthetic files=20 clean=true',
   'STAGE_OK=npm-test RC=0',
   'STAGE_OK=rume006-frozen RC=0',
   'STAGE_OK=rume006-controls RC=0',
+  `CORRELATION_READBACK_OK bytes=${raw.length} sha256=${rawSha} lines=2 sanitized=true`,
   `CORRELATION_READBACK ${JSON.stringify(readback)}`,
   `CORRELATION_RAW_SHA256 ${rawSha}`,
   `CORRELATION_RAWCOPY_SHA256 ${rawSha}`,
-  'STAGE_OK=npm-audit RC=0',
-  'STAGE_OK=typecheck RC=0',
-  'STAGE_OK=build RC=0',
-  'STAGE_OK=static RC=0',
-  'STAGE_OK=npm-pack RC=0',
-  '--EV--',
-  'BASELINE tests=106 pass=106 fail=0',
-  'FROZEN tests=3 pass=3 fail=0',
-  'CONTROLS tests=4 pass=4 fail=0',
-  'AUDIT found 0 vulnerabilities',
-  'STATIC release/security static checks passed',
-  'VER=habiff-rume-0.4.0.tgz BYTES=142240 SHA256=d64546274eda6d32a175f4309417cd88fc6cf44c59f775a2a8b60e45e9a8c3af',
-  'META clean=false dirty=false sha=synthetic tree=synthetic version=0.4.0 versionMatches=true',
   begin,
   '',
 ].join('\n')
 const managerLog = Buffer.concat([
   Buffer.from(managerPrefix, 'utf8'),
   raw,
-  Buffer.from(end + '\nEVIDENCE=/tmp/rume006-evidence CORRELATION=/tmp/rume006-correlation-output\n--END--\n', 'utf8'),
+  Buffer.from(
+    end +
+      '\nCORRELATION_SYNTHETIC_RUN_ID=' +
+      runId +
+      '\nCORRELATION_MANAGER_LIMIT=2500\n' +
+      'STAGE_OK=npm-audit RC=0\n' +
+      'STAGE_OK=typecheck RC=0\n' +
+      'STAGE_OK=build RC=0\n' +
+      'STAGE_OK=static RC=0\n' +
+      'STAGE_OK=npm-pack RC=0\n' +
+      '--EV--\n' +
+      'BASELINE tests=106 pass=106 fail=0\n' +
+      'FROZEN tests=3 pass=3 fail=0\n' +
+      'CONTROLS tests=4 pass=4 fail=0\n' +
+      'AUDIT found 0 vulnerabilities\n' +
+      'STATIC release/security static checks passed\n' +
+      'VER=habiff-rume-0.4.0.tgz BYTES=142240 SHA256=d64546274eda6d32a175f4309417cd88fc6cf44c59f775a2a8b60e45e9a8c3af\n' +
+      'META clean=false dirty=false sha=synthetic tree=synthetic version=0.4.0 versionMatches=true\n' +
+      'EVIDENCE=/tmp/rume006-evidence CORRELATION=/tmp/rume006-correlation-output\n' +
+      '--END--\n',
+    'utf8',
+  ),
 ])
 const sampleLog = join(outDir, 'manager-log.sample.txt')
 const sourceRaw = join(outDir, 'source-correlation.jsonl')
@@ -153,7 +164,14 @@ async function expectFailure(name, mutate) {
 const negativeControls = await Promise.all([
   expectFailure('missing-end-marker', (value) => Buffer.from(value.toString('utf8').replace(end + '\n', ''), 'utf8')),
   expectFailure('duplicate-begin-marker', (value) => Buffer.from(value.toString('utf8').replace(begin + '\n', begin + '\n' + begin + '\n'), 'utf8')),
-  expectFailure('stale-readback-hash', (value) => Buffer.from(value.toString('utf8').replace(rawSha, '0'.repeat(64)), 'utf8')),
+  expectFailure('stale-readback-hash', (value) => {
+    const text = value.toString('utf8')
+    const start = text.indexOf('CORRELATION_READBACK ') + 'CORRELATION_READBACK '.length
+    const end = text.indexOf('\n', start)
+    const receipt = JSON.parse(text.slice(start, end))
+    receipt.sha256 = '0'.repeat(64)
+    return Buffer.from(text.slice(0, start) + JSON.stringify(receipt) + text.slice(end), 'utf8')
+  }),
   expectFailure('altered-payload-bytes', (value) => {
     const text = value.toString('utf8')
     return Buffer.from(text.replace('r6-15-result-nonce', 'r6-15-result-noncX'), 'utf8')

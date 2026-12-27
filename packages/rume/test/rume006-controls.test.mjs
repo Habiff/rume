@@ -535,6 +535,33 @@ test('R6-09 through R6-17 pause, restart, fetch-not-exec, long-poll isolation, w
     assert.equal(bRes.status, 200)
     assert.equal(bRes.json.count, 0)
 
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    let timer
+    const pending = fetch(`${ctx.url}/api/inbox?wait=5&agent=bystander`, {
+      headers: { Authorization: `Bearer ${KEY_BYSTANDER}` },
+      signal: controller.signal,
+    })
+    timer = setTimeout(() => controller.abort(), 75)
+    let abortError
+    try {
+      await pending
+    } catch (error) {
+      abortError = error
+    } finally {
+      clearTimeout(timer)
+    }
+    assert.ok(Date.now() - startedAt < 1500, 'abort did not interrupt the pending long poll promptly')
+    assert.equal(abortError?.name, 'AbortError')
+    assert.equal(abortError?.code, 'ABORT_ERR')
+
+    // The aborted empty-inbox poll must not consume worker's queued delivery.
+    const workerAfterAbort = await ctx.agent('GET', '/api/inbox?wait=0', undefined, KEY_WORKER)
+    assert.equal(workerAfterAbort.json.count, 1)
+    assert.equal(workerAfterAbort.json.messages[0].id, followUp.json.message.id)
+    const bystanderAfterAbort = await ctx.agent('GET', '/api/inbox?wait=0', undefined, KEY_BYSTANDER)
+    assert.equal(bystanderAfterAbort.json.count, 0)
+
     // R6-15: deterministic result completion and correlation.
     const workerMcp = await ctx.mcpSession(KEY_WORKER)
     const replyRes = await workerMcp.toolCall(2, 'rume_reply', { message_id: Q, text: rNonce })

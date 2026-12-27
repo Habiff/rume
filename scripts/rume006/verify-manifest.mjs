@@ -38,11 +38,13 @@ assert.equal(git(['rev-parse', 'HEAD^{tree}']), expectedTree, 'tree differs from
 assert.equal(git(['status', '--porcelain=v1']), '', 'working tree is not clean')
 if (phase === 'offline') {
   const actualParent = git(['rev-parse', 'HEAD^'])
-  assert.equal(actualParent, '87b7aae4065d47b6f0124959eb9eab789f2c8a6f', 'actual commit parent differs from helper lineage')
-  assert.equal(git(['rev-parse', 'HEAD^^{tree}']), 'e5fdb81743853c02c021aae2f1351997226e1e3c')
+  const helper = '87b7aae4065d47b6f0124959eb9eab789f2c8a6f'
+  const acceptedChild = '4f0bbc520cf4b103bda6cc4680e5e5a32e729718'
+  assert.equal([helper, acceptedChild].includes(actualParent), true, 'actual commit parent differs from reviewed lineage')
+  assert.equal(git(['merge-base', helper, 'HEAD']), helper, 'helper is not an ancestor of this successor')
   assert.equal(git(['rev-parse', `${manifest.sourceBase.commit}^{tree}`]), manifest.sourceBase.tree)
 } else {
-  assert.equal(phase, 'pre-install', 'runtime phase must be pre-install or post-install')
+  assert.equal(['pre-install', 'post-install'].includes(phase), true, 'runtime phase must be pre-install or post-install')
 }
 
 const required = [
@@ -56,6 +58,8 @@ const required = [
   'packages/rume/test/rume006-controls.test.mjs',
   'scripts/rume006/rume004.patch',
   'scripts/rume006/run-gate.sh',
+  'scripts/rume006/emit-correlation.sh',
+  'scripts/rume006/model-manager-boundary.mjs',
   'scripts/rume006/correlation-evidence.mjs',
   'scripts/rume006/verify-correlation.mjs',
   'scripts/rume006/extract-correlation.mjs',
@@ -92,17 +96,5 @@ const packEvidence = readFileSync(resolve('scripts/rume006/pack-evidence.mjs'), 
 assert.equal(packEvidence.includes('requireClean: true'), true, 'pack evidence must require clean source')
 
 console.log(
-  JSON.stringify({
-    ok: true,
-    phase,
-    head: expectedSha,
-    tree: expectedTree,
-    manifestSha256: manifestSha,
-    files: Object.keys(hashes).length,
-    clean: true,
-    parent: manifest.parent.commit,
-    sourceBase: manifest.sourceBase.commit,
-    base: manifest.base.commit,
-    harnessSha256: hashes['packages/rume/test/rume006-harness.test.mjs'],
-  }),
+  `IDENTITY phase=${phase} head=${expectedSha} tree=${expectedTree} manifest=${manifestSha} files=${Object.keys(hashes).length} clean=true`,
 )

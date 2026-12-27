@@ -16,6 +16,8 @@ const files = [
   'packages/rume/test/rume006-controls.test.mjs',
   'scripts/rume006/rume004.patch',
   'scripts/rume006/run-gate.sh',
+  'scripts/rume006/emit-correlation.sh',
+  'scripts/rume006/model-manager-boundary.mjs',
   'scripts/rume006/correlation-evidence.mjs',
   'scripts/rume006/verify-correlation.mjs',
   'scripts/rume006/extract-correlation.mjs',

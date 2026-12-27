@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { sha256 } from './correlation-evidence.mjs'
 
@@ -14,34 +15,56 @@ const expectedTree = process.env.RUME006_TREE
 const syntheticRunId = process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001'
 assert.match(expectedSha || '', /^[0-9a-f]{40}$/, 'RUME006_SHA must be the exact 40-character commit')
 assert.match(expectedTree || '', /^[0-9a-f]{40}$/, 'RUME006_TREE must be the exact 40-character tree')
+assert.ok(syntheticRunId.length > 0, 'RUME006_HARNESS_JOB_ID must not be empty')
 
-const jobEnvelope = JSON.parse(readFileSync(resolve(jobArg), 'utf8'))
+const readJson = (path, label) => {
+  const resolved = resolve(path)
+  assert.equal(existsSync(resolved), true, `${label} file does not exist: ${resolved}`)
+  return { path: resolved, bytes: readFileSync(resolved) }
+}
+const verifyHash = (bytes, expected, label) => {
+  assert.equal(typeof expected.bytes, 'number', `${label} byte count missing`)
+  assert.match(expected.sha256 || '', /^[0-9a-f]{64}$/, `${label} SHA-256 missing`)
+  assert.equal(bytes.length, expected.bytes, `${label} byte count differs`)
+  const actual = createHash('sha256').update(bytes).digest('hex')
+  assert.equal(actual, expected.sha256, `${label} SHA-256 differs`)
+  return actual
+}
+
+const jobFile = readJson(jobArg, 'manager job record')
+const jobEnvelope = JSON.parse(jobFile.bytes.toString('utf8'))
 const job = jobEnvelope.job || jobEnvelope
-const extraction = JSON.parse(readFileSync(resolve(extractionArg), 'utf8'))
-assert.equal(job.id && /^[0-9a-f-]{36}$/.test(job.id), true, 'manager job id is missing')
-assert.equal(typeof job.command_id, 'string', 'manager command id is missing')
-assert.ok(job.command_id.length > 0, 'manager command id is empty')
-assert.equal(typeof job.lane_id, 'string', 'manager lane id is missing')
-assert.ok(job.lane_id.length > 0, 'manager lane id is empty')
-assert.equal(job.commit, expectedSha, 'manager job commit differs from successor')
+const extractionFile = readJson(extractionArg, 'correlation extraction receipt')
+const extraction = JSON.parse(extractionFile.bytes.toString('utf8'))
 assert.equal(extraction.ok, true, 'correlation extraction did not pass')
 assert.equal(extraction.schema, 'rume006-correlation-extraction/v3')
 assert.equal(extraction.validation.jobId, syntheticRunId, 'synthetic run id differs')
 assert.equal(extraction.validation.sanitized, true)
 assert.equal(extraction.validation.markerLinesExcluded, true)
 assert.equal(extraction.validation.extractedBytesEqualInLaneBytes, true)
+assert.equal(job.id && /^[0-9a-f-]{36}$/.test(job.id), true, 'manager job id is missing')
+assert.equal(typeof job.command_id, 'string', 'manager command id is missing')
+assert.ok(job.command_id.length > 0, 'manager command id is empty')
+assert.equal(typeof job.lane_id, 'string', 'manager lane id is missing')
+assert.ok(job.lane_id.length > 0, 'manager lane id is empty')
+assert.equal(job.commit, expectedSha, 'manager job commit differs from successor')
 
-const raw = extraction.rawJsonl
-const manager = extraction.managerLogExtraction
-const readback = extraction.inLaneReadback
-for (const [label, value] of [['raw', raw], ['manager extraction', manager], ['in-lane readback', readback]]) {
-  assert.equal(typeof value.bytes, 'number', `${label} byte count missing`)
-  assert.match(value.sha256 || '', /^[0-9a-f]{64}$/, `${label} SHA-256 missing`)
-}
-assert.equal(raw.bytes, manager.bytes, 'raw and manager extraction byte counts differ')
-assert.equal(raw.bytes, readback.bytes, 'raw and in-lane readback byte counts differ')
-assert.equal(raw.sha256, manager.sha256, 'raw and manager extraction SHA-256 differ')
-assert.equal(raw.sha256, readback.sha256, 'raw and in-lane readback SHA-256 differ')
+const managerLogSource = readJson(extraction.managerLog?.source, 'manager-log source')
+const managerLogPreserved = readJson(extraction.managerLog?.preserved, 'preserved manager log')
+const rawJsonl = readJson(extraction.rawJsonl?.file, 'raw JSONL')
+const managerExtraction = readJson(extraction.managerLogExtraction?.file, 'manager-log extraction')
+const managerLogSourceSha = verifyHash(managerLogSource.bytes, extraction.managerLog, 'manager-log source')
+const managerLogPreservedSha = verifyHash(managerLogPreserved.bytes, extraction.managerLog, 'preserved manager log')
+assert.equal(managerLogSourceSha, managerLogPreservedSha, 'manager-log source and preserved copy differ')
+assert.ok(managerLogSource.bytes.equals(managerLogPreserved.bytes), 'manager-log bytes differ from preserved copy')
+const rawSha = verifyHash(rawJsonl.bytes, extraction.rawJsonl, 'raw JSONL')
+const extractionSha = verifyHash(managerExtraction.bytes, extraction.managerLogExtraction, 'manager-log extraction')
+assert.ok(rawJsonl.bytes.equals(managerExtraction.bytes), 'raw JSONL and manager extraction bytes differ')
+assert.equal(rawSha, extractionSha, 'raw JSONL and manager extraction SHA-256 differ')
+assert.equal(extraction.rawJsonl.bytes, extraction.managerLogExtraction.bytes)
+assert.equal(extraction.rawJsonl.sha256, extraction.managerLogExtraction.sha256)
+assert.equal(extraction.inLaneReadback.bytes, rawJsonl.bytes.length)
+assert.equal(extraction.inLaneReadback.sha256, rawSha)
 
 const mapping = {
   schema: 'rume006-managed-job-mapping/v1',
@@ -57,15 +80,20 @@ const mapping = {
     submittedAt: job.submitted_at || null,
     startedAt: job.started_at || null,
     finishedAt: job.finished_at || null,
-    jobRecordSha256: sha256(Buffer.from(JSON.stringify(jobEnvelope), 'utf8')),
+    jobRecordSha256: sha256(jobFile.bytes),
   },
   correlation: {
-    rawBytes: raw.bytes,
-    rawSha256: raw.sha256,
-    managerExtractionBytes: manager.bytes,
-    managerExtractionSha256: manager.sha256,
-    readbackSha256: readback.sha256,
-    extractionReceipt: resolve(extractionArg),
+    rawBytes: rawJsonl.bytes.length,
+    rawSha256: rawSha,
+    managerExtractionBytes: managerExtraction.bytes.length,
+    managerExtractionSha256: extractionSha,
+    readbackSha256: extraction.inLaneReadback.sha256,
+    managerLogSource: managerLogSource.path,
+    managerLogPreserved: managerLogPreserved.path,
+    managerLogBytes: managerLogSource.bytes.length,
+    managerLogSha256: managerLogSourceSha,
+    extractionReceipt: extractionFile.path,
+    extractionReceiptSha256: sha256(extractionFile.bytes),
   },
   labels: {
     syntheticOnly: true,

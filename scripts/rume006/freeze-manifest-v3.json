@@ -1,0 +1,182 @@
+{
+  "schema": "rume006-successor-freeze/v1",
+  "status": "HELD_PRE_ADMISSION_PROBE_REVIEW_REQUIRED",
+  "createdAt": "2026-12-27T00:00:00-06:00",
+  "repository": "gitea-ohio:Habiff/rume.git",
+  "branch": "feat/rume006-successor-20261227",
+  "selfHash": "excluded-use-RUME006_MANIFEST_SHA",
+  "candidate": {
+    "commit": null,
+    "tree": null,
+    "note": "The final commit/tree is recorded in the external receipt because a commit cannot contain its own SHA."
+  },
+  "parent": {
+    "commit": "87b7aae4065d47b6f0124959eb9eab789f2c8a6f",
+    "tree": "e5fdb81743853c02c021aae2f1351997226e1e3c",
+    "receipt": "E:/agent-sync/reports/rume-rume006-20261227/PROBE-A348CC7-EXACT-REVIEW.md"
+  },
+  "sourceBase": {
+    "commit": "1d9697583273cdb8d34f3f854482ec12a32fcd08",
+    "tree": "2181ce3c207d9bb8d9eea62ac71223db7d0f3980",
+    "receipt": "E:/agent-sync/reports/rume-rume006-20261227/rume006-v2-admission/source-verification.json"
+  },
+  "helperLineage": {
+    "commit": "87b7aae4065d47b6f0124959eb9eab789f2c8a6f",
+    "tree": "e5fdb81743853c02c021aae2f1351997226e1e3c",
+    "parent": "1d9697583273cdb8d34f3f854482ec12a32fcd08"
+  },
+  "base": {
+    "commit": "4b186ef4a15b279a742f13fb246256e1456d9f25",
+    "tree": "2f602376cef6743d4cce441114b9d6d59051f07f",
+    "rollback": "3a1f537fb1a00fc554cd3c1d97d5c59658feb929",
+    "rollbackTree": "276040ee9075f271e7c8f38a0084bdd80cfd215e"
+  },
+  "packaging": {
+    "requireClean": true,
+    "packageLockSha256": "249d0505eceaf2af06f3a9110ed1904f2b0c1857f0d864f776db932b802ad6e0",
+    "rume004PatchSha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
+  },
+  "controls": {
+    "whoami": "payload.agent.name",
+    "duplicateChannelStatus": 409,
+    "agentDeliveryLimitForwarded": true,
+    "agentDeliveryWindowForwarded": true,
+    "emptyInboxAbort": "key-bound bystander with empty inbox; AbortError asserted; rover delivery stays queued"
+  },
+  "sourceIdentity": {
+    "shallowCloneSafe": true,
+    "executableParentLookup": false,
+    "phases": [
+      "pre-install",
+      "post-install"
+    ],
+    "exactHeadTreeCleanAndPackageLock": true
+  },
+  "correlationContract": {
+    "beginMarker": "RUME006_CORRELATION_JSONL_BEGIN_V3_6C4E478C",
+    "endMarker": "RUME006_CORRELATION_JSONL_END_V3_6C4E478C",
+    "producer": "rume006-controls.test.mjs writes sanitized correlation.jsonl",
+    "independentReadback": "verify-correlation.mjs runs as a separate post-test process and copies/readbacks bytes",
+    "managerLog": "complete unique-marker JSONL is emitted immediately after readback, before later stage logs",
+    "managerLogLimitChars": 2500,
+    "extraction": "extract-correlation.mjs byte-slices unique LF markers and validates length/SHA against readback",
+    "syntheticRunId": "synthetic-rume006-job-0001",
+    "managedMapping": "map-managed-job.mjs binds actual job/command/lane/source to identical raw/extraction/readback hashes",
+    "requiredFields": [
+      "jobId",
+      "questionNonce",
+      "resultNonce",
+      "questionId",
+      "threadId",
+      "deliveryIds",
+      "resultMessageId",
+      "wakeEventIds",
+      "stage",
+      "observedAt"
+    ],
+    "stages": [
+      "EVENT_ACK",
+      "RESULT_COMPLETE"
+    ],
+    "syntheticOnly": true,
+    "liveProvider": false,
+    "realRemoteEndpoint": false,
+    "realModelCalls": false
+  },
+  "negativeControls": [
+    "missing END marker rejected",
+    "duplicate BEGIN marker rejected",
+    "stale readback SHA-256 rejected",
+    "altered payload bytes rejected"
+  ],
+  "admission": {
+    "held": true,
+    "noNewJob": true,
+    "noReplayOrCancel": true,
+    "commandLimitChars": 4000,
+    "timeoutSeconds": 600,
+    "killAfterSeconds": 15,
+    "gates": [
+      "private Gitea publication and mirror match",
+      "offline extraction and manifest proof",
+      "Probe accepts exact commit/tree",
+      "fresh capacity 0/0/0 with no overlap",
+      "Mofongo authorizes one bounded managed job"
+    ]
+  },
+  "runtimeStatus": "NOT TESTED",
+  "files": {
+    "package.json": {
+      "bytes": 1303,
+      "sha256": "4bbdd6fd1fb87d3c3af3749ec2574f9e6b53cdc75c2792d2c77ad76176abca5f"
+    },
+    "package-lock.json": {
+      "bytes": 99156,
+      "sha256": "249d0505eceaf2af06f3a9110ed1904f2b0c1857f0d864f776db932b802ad6e0"
+    },
+    "packages/rume/src/store.mjs": {
+      "bytes": 60295,
+      "sha256": "9b7ad0df8fb04a6c5df9f12cbc7d3bbfaf8c29bda83a5cf94eb23b297275c2f0"
+    },
+    "packages/rume/src/server.mjs": {
+      "bytes": 45506,
+      "sha256": "dda03a1987d4bd01128a5304d2c1a5cd4b5fb6d30c5f5cd27969048f0369ca96"
+    },
+    "packages/rume/src/mcp.mjs": {
+      "bytes": 40402,
+      "sha256": "cf2faa48d68ec73282fa215263e5c61eeb6fa7a024520a7097c2fde96d2194e0"
+    },
+    "packages/rume/test/delivery.test.mjs": {
+      "bytes": 66681,
+      "sha256": "9cb284a3a0655f11b21fe3557adfa2e5d059ddf2ccdcd1f0e42b54600c2e23c0"
+    },
+    "packages/rume/test/rume006-harness.test.mjs": {
+      "bytes": 9168,
+      "sha256": "d6caff470016a4e2076df6574723b1983e33b7ee2a68a923ce2b6edac243a604"
+    },
+    "packages/rume/test/rume006-controls.test.mjs": {
+      "bytes": 29899,
+      "sha256": "5a0a289d71ee86b6ecefbf8eb6cf38e21072d8e017e2e4c0e80089b8a9f9ee34"
+    },
+    "scripts/rume006/rume004.patch": {
+      "bytes": 7772,
+      "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
+    },
+    "scripts/rume006/run-gate.sh": {
+      "bytes": 5242,
+      "sha256": "93a558634058c740a3a44262231ff46a4d9e6e7b303bb85c14b4a1336fc92f7b"
+    },
+    "scripts/rume006/correlation-evidence.mjs": {
+      "bytes": 3964,
+      "sha256": "e2e4407558d1c08486e074b7f18d167716df06906df3a6198adafe09bbbb6fc3"
+    },
+    "scripts/rume006/verify-correlation.mjs": {
+      "bytes": 1333,
+      "sha256": "ffc2c5346835c5d52e5ff8c68a3380dfcc2c9750308372649f0f3d1cc39c3de4"
+    },
+    "scripts/rume006/extract-correlation.mjs": {
+      "bytes": 4336,
+      "sha256": "0125e6494030e96aa7128714aef19ca0b3c5d24932f8c2dc4735c6178c7037e1"
+    },
+    "scripts/rume006/selftest-correlation-extraction.mjs": {
+      "bytes": 7355,
+      "sha256": "b695d49a8351d4a12a7d3e84f45c971dcf4298be3ba6420a25fa3553ba6b1e35"
+    },
+    "scripts/rume006/map-managed-job.mjs": {
+      "bytes": 3815,
+      "sha256": "01b340c6c9137d3cd17ddc85791e15416ea4b34793e59cdd90f1223cfef5b970"
+    },
+    "scripts/rume006/pack-evidence.mjs": {
+      "bytes": 799,
+      "sha256": "b0ed94523c10ca461ede7959d5be37df100b85d416f714654ab534cebe01e50e"
+    },
+    "scripts/rume006/generate-manifest.mjs": {
+      "bytes": 5486,
+      "sha256": "8005e78f90d7f2375fc4a438256d96bced0552b3116f79ed03ccbe2a879277d3"
+    },
+    "scripts/rume006/verify-manifest.mjs": {
+      "bytes": 5613,
+      "sha256": "6604af17f977bfc0e68bd767c5bd5697def9a5e2bd762ef82844bc5b93d0785f"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -60,8 +60,9 @@ const required = [
   'docs/architecture.md',
   'docs/usage.md',
   'scripts/rume006/rume004.patch',
-  'scripts/rume006/freeze-manifest-v2.json',
   'scripts/rume006/run-gate.sh',
+  'scripts/rume006/run-gate-core.sh',
+  'scripts/rume006/manager-job-binding.json',
   'scripts/rume006/emit-correlation.sh',
   'scripts/rume006/model-manager-boundary.mjs',
   'scripts/rume006/correlation-evidence.mjs',
@@ -95,8 +96,12 @@ assert.equal(manifest.sourceIdentity?.controlledMergeDeltas, true)
 assert.equal(manifest.sourceIdentity?.consolidatedMergeAncestor, '17646e67a5047b0008acbd1e58576faba61aba5c')
 assert.equal(manifest.sourceIdentity?.optionalFullHistoryPhase, null)
 assert.equal(manifest.sourceIdentity?.supersededManifest?.path, 'scripts/rume006/freeze-manifest-v2.json')
-assert.equal(manifest.sourceIdentity?.supersededManifest?.status, 'SUPERSEDED_BY_V3_DO_NOT_USE_FOR_ADMISSION')
+assert.equal(manifest.sourceIdentity?.supersededManifest?.status, 'REMOVED_FROM_FINAL_SUCCESSOR')
 assert.equal(manifest.sourceIdentity?.supersededManifest?.actualPredecessor, 'df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e')
+assert.equal(manifest.sourceIdentity?.consolidateIntoOneCommit, true)
+assert.equal(manifest.sourceIdentity?.movingHelperFragments, false)
+const storedV2 = spawnSync('git', ['cat-file', '-e', 'HEAD:scripts/rume006/freeze-manifest-v2.json'], { encoding: 'utf8' })
+assert.notEqual(storedV2.status, 0, 'stale freeze-manifest-v2.json must be removed from the final successor')
 for (const [file, expected] of Object.entries(manifest.parent.preservedBlobs || {})) {
   assert.equal(hashes[file], expected, `final5 preserved blob differs: ${file}`)
 }
@@ -114,14 +119,23 @@ const controlsSource = readFileSync(resolve('packages/rume/test/rume006-controls
 assert.match(controlsSource, /R6-08 \(F2\): pair\/rate-limit blocked sends must not claim a queued delivery/)
 
 const runGate = readFileSync(resolve('scripts/rume006/run-gate.sh'), 'utf8')
-const executable = runGate
+const runGateCore = readFileSync(resolve('scripts/rume006/run-gate-core.sh'), 'utf8')
+const executable = runGateCore
   .split('\n')
   .map((line) => line.trim())
   .filter((line) => line && !line.startsWith('#'))
   .join('\n')
-assert.equal(executable.includes('HEAD^'), false, 'run-gate contains an executable parent-history lookup')
+assert.equal(executable.includes('HEAD^'), false, 'run-gate core contains an executable parent-history lookup')
 assert.equal(executable.includes('source_identity post-install'), true, 'post-install identity check is missing')
-assert.equal(executable.includes('requireClean: true'), false, 'run-gate must not inline package logic')
+assert.equal(executable.includes('requireClean: true'), false, 'run-gate core must not inline package logic')
+assert.equal(runGate.includes('run-gate-core.sh'), true, 'run-gate must call the committed core launcher')
+assert.equal(runGate.includes('extract-correlation.mjs'), true, 'run-gate must perform in-lane manager-log extraction')
+assert.equal(runGate.includes('MANAGER_LOG_SHA256'), true, 'run-gate must hash the preserved manager log')
+const binding = JSON.parse(readFileSync(resolve('scripts/rume006/manager-job-binding.json'), 'utf8'))
+assert.equal(binding.schema, 'rume006-manager-job-binding/v1')
+assert.equal(binding.syntheticRunId, 'synthetic-rume006-job-0001')
+assert.match(binding.managerJob.id, /^[0-9a-f-]{36}$/)
+assert.equal(binding.managerJob.commandId, '6d81246b-0486-46ca-8c85-aef0eff1cd09')
 const packEvidence = readFileSync(resolve('scripts/rume006/pack-evidence.mjs'), 'utf8')
 assert.equal(packEvidence.includes('requireClean: true'), true, 'pack evidence must require clean source')
 

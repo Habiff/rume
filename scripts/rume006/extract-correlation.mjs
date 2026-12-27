@@ -12,8 +12,6 @@ import {
 
 const [logArg, outArg] = process.argv.slice(2)
 assert.ok(logArg && outArg, 'usage: extract-correlation.mjs <preserved-manager-log> <output-directory>')
-const expectedJobId = process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001'
-assert.ok(expectedJobId.length > 0, 'RUME006_HARNESS_JOB_ID must not be empty')
 const logPath = resolve(logArg)
 const outDir = resolve(outArg)
 mkdirSync(outDir, { recursive: true })
@@ -37,7 +35,7 @@ assert.ok(endAt > beginAt, 'END marker precedes BEGIN marker')
 const extracted = log.subarray(beginAt + beginLine.length, endAt)
 assert.equal(extracted.includes(beginLine), false, 'BEGIN marker leaked into JSONL')
 assert.equal(extracted.includes(endLine), false, 'END marker leaked into JSONL')
-const inLane = validateCorrelationBytes(extracted, expectedJobId)
+const inLane = validateCorrelationBytes(extracted)
 
 const readbackAt = log.indexOf(readbackPrefix)
 assert.notEqual(readbackAt, -1, 'in-lane readback line is missing')

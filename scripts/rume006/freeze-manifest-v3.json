@@ -126,9 +126,11 @@
     "portableOffline": "exact HEAD/tree/manifest/blob hashes; no historical object reads",
     "fullHistoryAncestry": "proven separately from the runtime verifier in the external exact-successor receipt",
     "optionalFullHistoryPhase": null,
+    "consolidateIntoOneCommit": true,
+    "movingHelperFragments": false,
     "supersededManifest": {
       "path": "scripts/rume006/freeze-manifest-v2.json",
-      "status": "SUPERSEDED_BY_V3_DO_NOT_USE_FOR_ADMISSION",
+      "status": "REMOVED_FROM_FINAL_SUCCESSOR",
       "actualPredecessor": "df0dfb124e9a4fd6487f9589d7d145bdcfbbec0e"
     }
   },
@@ -244,13 +246,17 @@
       "bytes": 7772,
       "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
     },
-    "scripts/rume006/freeze-manifest-v2.json": {
-      "bytes": 3631,
-      "sha256": "6dc482968208d0ec05d3b928a5878c052ada6405235245be19f36c05c387b115"
-    },
     "scripts/rume006/run-gate.sh": {
+      "bytes": 1135,
+      "sha256": "3a84b180cfffbe92a385c1afc11afd9b23fe5bd3bcc80c7d0b986673c1f0b250"
+    },
+    "scripts/rume006/run-gate-core.sh": {
       "bytes": 4955,
       "sha256": "8e64d6b8793b64041fc7cf7c8a63ab559a47a40202af068139754443d765e9d1"
+    },
+    "scripts/rume006/manager-job-binding.json": {
+      "bytes": 737,
+      "sha256": "cf3768bfa02d1e823257b3e9aeefc41aa1f713d8289e8c3ce82d90771240889e"
     },
     "scripts/rume006/emit-correlation.sh": {
       "bytes": 863,
@@ -265,16 +271,16 @@
       "sha256": "e2e4407558d1c08486e074b7f18d167716df06906df3a6198adafe09bbbb6fc3"
     },
     "scripts/rume006/verify-correlation.mjs": {
-      "bytes": 1517,
-      "sha256": "0ed02cfb6f139d0972e117735769200c7da48b2fddfef3d719d32d228d5e791c"
+      "bytes": 1333,
+      "sha256": "ffc2c5346835c5d52e5ff8c68a3380dfcc2c9750308372649f0f3d1cc39c3de4"
     },
     "scripts/rume006/extract-correlation.mjs": {
-      "bytes": 4520,
-      "sha256": "220713a9c562b43f959c404ebaf0a5ea2ab343d0315be36d09a70a34ba3b49dd"
+      "bytes": 4336,
+      "sha256": "0125e6494030e96aa7128714aef19ca0b3c5d24932f8c2dc4735c6178c7037e1"
     },
     "scripts/rume006/selftest-correlation-extraction.mjs": {
-      "bytes": 8133,
-      "sha256": "9a1f6fa2e31289ae98c48df60d8c3dba046ece4213dd2a4fae625a8c6040ac05"
+      "bytes": 7355,
+      "sha256": "b695d49a8351d4a12a7d3e84f45c971dcf4298be3ba6420a25fa3553ba6b1e35"
     },
     "scripts/rume006/map-managed-job.mjs": {
       "bytes": 6012,
@@ -285,12 +291,12 @@
       "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
     },
     "scripts/rume006/generate-manifest.mjs": {
-      "bytes": 9008,
-      "sha256": "b4e0e2bef5c990f5b88cbc6629b9bb9f1ed798f35f5cf7310dc139c125b626b4"
+      "bytes": 9104,
+      "sha256": "85b8f16d72db6db71bc31b91f5a76686714c125d76ca966c85970c382c4609d5"
     },
     "scripts/rume006/verify-manifest.mjs": {
-      "bytes": 8440,
-      "sha256": "3c46744ab76ccf2f5aa4b753bad3f2cd9eb49f0ec0e8d4e0e0fb1f351c342af3"
+      "bytes": 9653,
+      "sha256": "9cbd46ef58100631bf853b99145412a0ce72cd222ca41a4de92d3f0c596495d5"
     },
     "scripts/rume006/verify-manager-chain.mjs": {
       "bytes": 3731,

@@ -6,14 +6,12 @@ import { validateCorrelationBytes } from './correlation-evidence.mjs'
 
 const [inputArg, receiptArg, rawCopyArg] = process.argv.slice(2)
 assert.ok(inputArg && receiptArg && rawCopyArg, 'usage: verify-correlation.mjs <in-lane.jsonl> <readback.json> <raw-copy.jsonl>')
-const expectedJobId = process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001'
-assert.ok(expectedJobId.length > 0, 'RUME006_HARNESS_JOB_ID must not be empty')
 
 const input = resolve(inputArg)
 const receiptPath = resolve(receiptArg)
 const rawCopyPath = resolve(rawCopyArg)
 const raw = readFileSync(input)
-const result = validateCorrelationBytes(raw, expectedJobId)
+const result = validateCorrelationBytes(raw)
 
 // This is an independent read-back of the bytes written by the test process.
 // The copy also gives the lane a plain raw artifact before manager extraction.

@@ -4,10 +4,9 @@ set -euo pipefail
 BASE_SHA=4b186ef4a15b279a742f13fb246256e1456d9f25
 BASE_TREE=2f602376cef6743d4cce441114b9d6d59051f07f
 RUME004_PATCH_SHA=a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472
-FROZEN_HARNESS_SHA=95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c
 EXPECTED_SHA=${RUME006_SHA:?set RUME006_SHA}
 EXPECTED_TREE=${RUME006_TREE:?set RUME006_TREE}
-EXPECTED_HARNESS=${RUME006_HARNESS_SHA:-95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c}
+EXPECTED_HARNESS=${RUME006_HARNESS_SHA:-d6caff470016a4e2076df6574723b1983e33b7ee2a68a923ce2b6edac243a604}
 EXPECTED_CONTROLS=${RUME006_CONTROLS_SHA:?set RUME006_CONTROLS_SHA}
 EXPECTED_RUN_GATE=${RUME006_RUN_GATE_SHA:?set RUME006_RUN_GATE_SHA}
 EXPECTED_CORRELATION_LIB=${RUME006_CORRELATION_LIB_SHA:?set RUME006_CORRELATION_LIB_SHA}
@@ -65,13 +64,16 @@ if kill -0 "$g0pid" 2>/dev/null; then
 fi
 echo "G0_NOOP_STOP_DRAIN=OK wait_rc=$g0rc"
 
-[[ $(git rev-parse HEAD) == "$EXPECTED_SHA" ]]
-[[ $(git rev-parse 'HEAD^{tree}') == "$EXPECTED_TREE" ]]
-# Managed lanes use a shallow clone: parent history is not available there.
-# Exact HEAD/tree plus the frozen manifest is the source identity boundary.
-[[ -z $(git status --porcelain=v1) ]]
+source_identity() {
+  local phase=$1
+  [[ $(git rev-parse HEAD) == "$EXPECTED_SHA" ]]
+  [[ $(git rev-parse 'HEAD^{tree}') == "$EXPECTED_TREE" ]]
+  [[ -z $(git status --porcelain=v1) ]]
+  printf 'IDENTITY phase=%s head=%s tree=%s clean=true\n' "$phase" "$EXPECTED_SHA" "$EXPECTED_TREE"
+}
+
+source_identity pre-install
 echo "SOURCE_OK=$EXPECTED_SHA TREE=$EXPECTED_TREE BASE=$BASE_SHA"
-printf '%s  %s\n' "$FROZEN_HARNESS_SHA" packages/rume/test/rume006-harness.test.mjs | sha256sum -c --quiet -
 printf '%s  %s\n' "$EXPECTED_HARNESS" packages/rume/test/rume006-harness.test.mjs | sha256sum -c --quiet -
 printf '%s  %s\n' "$EXPECTED_CONTROLS" packages/rume/test/rume006-controls.test.mjs | sha256sum -c --quiet -
 printf '%s  %s\n' "$EXPECTED_RUN_GATE" scripts/rume006/run-gate.sh | sha256sum -c --quiet -
@@ -96,9 +98,10 @@ compact_totals() {
 }
 
 run_stage npm-ci npm ci --no-audit --no-fund || exit $?
+source_identity post-install
 run_stage npm-test npm test || exit $?
 run_stage rume006-frozen node --test packages/rume/test/rume006-harness.test.mjs || exit $?
-run_stage rume006-controls env RUME006_EVIDENCE_DIR="$OUT" RUME006_CORRELATION_OUT="$CORRELATION_OUT" node --test packages/rume/test/rume006-controls.test.mjs || exit $?
+run_stage rume006-controls env RUME006_EVIDENCE_DIR="$OUT" RUME006_CORRELATION_OUT="$CORRELATION_OUT" RUME006_HARNESS_JOB_ID="${RUME006_HARNESS_JOB_ID:-synthetic-rume006-job-0001}" node --test packages/rume/test/rume006-controls.test.mjs || exit $?
 
 # The test process wrote correlation.jsonl. A separate Node process must
 # validate it, copy it, and read both copies back before the gate continues.

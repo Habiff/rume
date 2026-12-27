@@ -35,7 +35,7 @@ assert.ok(endAt > beginAt, 'END marker precedes BEGIN marker')
 const extracted = log.subarray(beginAt + beginLine.length, endAt)
 assert.equal(extracted.includes(beginLine), false, 'BEGIN marker leaked into JSONL')
 assert.equal(extracted.includes(endLine), false, 'END marker leaked into JSONL')
-const inLane = validateCorrelationBytes(extracted)
+const inLane = validateCorrelationBytes(extracted, process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001')
 
 const readbackAt = log.indexOf(readbackPrefix)
 assert.notEqual(readbackAt, -1, 'in-lane readback line is missing')

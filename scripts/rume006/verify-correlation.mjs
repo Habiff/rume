@@ -11,7 +11,7 @@ const input = resolve(inputArg)
 const receiptPath = resolve(receiptArg)
 const rawCopyPath = resolve(rawCopyArg)
 const raw = readFileSync(input)
-const result = validateCorrelationBytes(raw)
+const result = validateCorrelationBytes(raw, process.env.RUME006_HARNESS_JOB_ID || 'synthetic-rume006-job-0001')
 
 // This is an independent read-back of the bytes written by the test process.
 // The copy also gives the lane a plain raw artifact before manager extraction.

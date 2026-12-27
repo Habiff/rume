@@ -20,7 +20,7 @@
   "candidate": {
     "commit": null,
     "tree": null,
-    "note": "No admission has occurred. Exact final candidate commit/tree is recorded in E:/agent-sync/reports/rume-rume006-20261227/consolidated-freeze.json and verified on private Gitea and the AWS mirror."
+    "note": "No admission has occurred. Exact final candidate commit/tree is recorded in the external successor receipt because a commit cannot contain its own SHA."
   },
   "admission": {
     "held": true,
@@ -76,43 +76,43 @@
   "shallowCloneCorrection": "Exact HEAD and tree are still mandatory. Parent existence is not asserted in the managed shallow clone; parent 4b186ef4 is recorded in this manifest and verified locally before freeze.",
   "changedFileMeasuredHashes": {
     "packages/rume/test/rume006-controls.test.mjs": {
-      "bytes": 27313,
-      "sha256": "813c710e684751dea362fcb7db86ee04744ece52f8069bdbe85fc69705d5b308"
+      "bytes": 29899,
+      "sha256": "5a0a289d71ee86b6ecefbf8eb6cf38e21072d8e017e2e4c0e80089b8a9f9ee34"
     },
     "packages/rume/test/rume006-harness.test.mjs": {
-      "bytes": 9370,
-      "sha256": "95100654c0433311e6c66efdf82e113be18ff78146c17deceab63862ed2b744c"
+      "bytes": 9168,
+      "sha256": "d6caff470016a4e2076df6574723b1983e33b7ee2a68a923ce2b6edac243a604"
     },
     "scripts/rume006/rume004.patch": {
       "bytes": 7772,
       "sha256": "a10e8777d14ae2e07d3ebee02a3d591d5fd285d32fbfe8d392e2186fc3d1b472"
     },
     "scripts/rume006/run-gate.sh": {
-      "bytes": 6120,
-      "sha256": "24e3595a8607ef903f6c490ccb5cdbbb69ef6421603deb176a05136888dd710f"
+      "bytes": 6069,
+      "sha256": "3978853bee26df8736f7794a3b100857efb21498aa2c0a32378df01deec05a40"
     },
     "scripts/rume006/correlation-evidence.mjs": {
       "bytes": 3964,
       "sha256": "e2e4407558d1c08486e074b7f18d167716df06906df3a6198adafe09bbbb6fc3"
     },
     "scripts/rume006/verify-correlation.mjs": {
-      "bytes": 1333,
-      "sha256": "ffc2c5346835c5d52e5ff8c68a3380dfcc2c9750308372649f0f3d1cc39c3de4"
+      "bytes": 1401,
+      "sha256": "6512616aea35203a23f7f92fb29dddf195d4991e1ee4ca7b05c8e0d4307e1fda"
     },
     "scripts/rume006/extract-correlation.mjs": {
-      "bytes": 4336,
-      "sha256": "0125e6494030e96aa7128714aef19ca0b3c5d24932f8c2dc4735c6178c7037e1"
+      "bytes": 4404,
+      "sha256": "4dfd8628e382dc044421319f003ed05bfc6433f544e6973ae19e621c61f6c6d1"
     },
     "scripts/rume006/selftest-correlation-extraction.mjs": {
       "bytes": 7355,
       "sha256": "b695d49a8351d4a12a7d3e84f45c971dcf4298be3ba6420a25fa3553ba6b1e35"
     },
     "scripts/rume006/pack-evidence.mjs": {
-      "bytes": 800,
-      "sha256": "0fc0a246869760c9ea6cef70d426260a56f415fb40a4bd418aa763bcc51f0093"
+      "bytes": 799,
+      "sha256": "b0ed94523c10ca461ede7959d5be37df100b85d416f714654ab534cebe01e50e"
     }
   },
-  "runtimeStatus": "NOT TESTED on AWS; local scratch only 3/3 frozen harness and 4/4 controls. Offline extraction proof passed.",
+  "runtimeStatus": "NOT TESTED on AWS; source/launcher-only correction. No AWS job submitted.",
   "remainingGates": [
     "Probe independently accepts exact v3 candidate SHA/tree and evidence controls",
     "Mofongo rechecks live Build Box 0/0/0 and explicitly authorizes one job",

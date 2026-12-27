@@ -693,7 +693,12 @@ export function createWaker({
     onDeliveries,
     isWakeable: (name) => {
       const mode = modeFor(name)
-      return mode === 'rume-answer' || mode === 'cheap-model' || mode === 'full-agent'
+      if (mode === 'rume-answer' || mode === 'cheap-model') return true
+      // full-agent is only wakeable when its owner-configured command or
+      // webhook really exists. Selecting the mode alone must not make an
+      // offline agent look reachable.
+      if (mode === 'full-agent') return !!targetFor(name)
+      return false
     },
     modeFor,
     check,

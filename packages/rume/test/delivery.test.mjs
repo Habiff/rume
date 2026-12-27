@@ -327,6 +327,46 @@ test('full-agent mode requires a wake target before it can be selected', async (
   }
 })
 
+test('NOT_WAKEABLE fallback is truthful and keeps a live-inbox path', async () => {
+  const ctx = await start()
+  try {
+    await ctx.register('offline-no-target')
+    await ctx.register('online-agent')
+    ctx.offline('offline-no-target')
+
+    const listed = await ctx.owner('GET', '/api/agents')
+    const offline = listed.json.agents.find((a) => a.name === 'offline-no-target')
+    assert.equal(offline.online, false)
+    assert.equal(offline.wakeable, false)
+
+    const ask = await ctx.owner('POST', '/api/messages', { text: '@offline-no-target @offline-no-target are you there?' })
+    assert.equal(ask.status, 200, ask.text)
+    assert.deepEqual(ask.json.notWakeable, [
+      { recipient: 'offline-no-target', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' },
+    ])
+    assert.equal(ask.json.deliveries.length, 1)
+    assert.equal(ask.json.deliveries[0].state, 'queued')
+
+    // The live inbox remains the fallback: a later session receives the question.
+    const inbox = await ctx.agent('GET', '/api/inbox?agent=offline-no-target')
+    assert.equal(inbox.status, 200)
+    assert.equal(inbox.json.count, 1)
+
+    // An online agent is not mislabeled as not-wakeable.
+    const live = await ctx.owner('POST', '/api/messages', { text: '@online-agent hello' })
+    assert.deepEqual(live.json.notWakeable, [])
+
+    // Selecting full-agent without a real command/webhook must not claim wakeability.
+    ctx.server.store.data.agents['offline-no-target'].wakeMode = 'full-agent'
+    assert.equal(ctx.server.waker.modeFor('offline-no-target'), 'full-agent')
+    assert.equal(ctx.server.waker.isWakeable('offline-no-target'), false)
+    const listedAgain = await ctx.owner('GET', '/api/agents')
+    assert.equal(listedAgain.json.agents.find((a) => a.name === 'offline-no-target').wakeable, false)
+  } finally {
+    await ctx.close()
+  }
+})
+
 test('resolving a thread cancels queued deliveries and pending wake work', async () => {
   const calls = []
   const backendImpl = async () => { calls.push(1); return { ok: true, text: 'late', inputTokens: 1, outputTokens: 1, totalTokens: 2 } }

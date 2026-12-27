@@ -106,6 +106,13 @@ function mapReceipts(response) {
     unknown: message.unknown || [],
     archived: message.archived || [],
     blocked: response?.blocked || [],
+    notWakeable: response?.notWakeable || [],
+    ...(Array.isArray(response?.notWakeable) && response.notWakeable.length
+      ? {
+          fallback:
+            'Recipient is offline and NOT_WAKEABLE. The message is queued for a live inbox; ask the owner to add a wake target or choose another agent.',
+        }
+      : {}),
     ...(Array.isArray(response?.deliveries) && response.deliveries.length === 0 && !message.paused
       ? {
           note:

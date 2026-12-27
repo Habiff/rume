@@ -867,6 +867,7 @@ export class RumeStore {
     const archived = []
     const recipients = []
     const seenRecipients = new Set()
+    const notWakeable = []
     const addRecipient = (name) => {
       if (seenRecipients.has(name)) return
       seenRecipients.add(name)
@@ -891,6 +892,9 @@ export class RumeStore {
         continue
       }
       if (authorRole === 'agent' && authorName === name) continue
+      if (!seenRecipients.has(name) && !this.isOnline(agent, nowMs) && !this.isWakeable(name)) {
+        notWakeable.push({ recipient: name, reason: 'NOT_WAKEABLE', fallback: 'live-inbox' })
+      }
       addRecipient(name)
     }
 
@@ -1013,7 +1017,7 @@ export class RumeStore {
     } catch {
       // The waker must never break a send.
     }
-    return { message, deliveries, threadId, blocked, routed }
+    return { message, deliveries, threadId, blocked, notWakeable: paused ? [] : notWakeable, routed }
   }
 
   messageStatus(id) {

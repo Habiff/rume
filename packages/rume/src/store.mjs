@@ -963,9 +963,6 @@ export class RumeStore {
         continue
       }
       if (authorRole === 'agent' && authorName === name) continue
-      if (!seenRecipients.has(name) && !this.isOnline(agent, nowMs) && !this.isWakeable(name)) {
-        notWakeable.push({ recipient: name, reason: 'NOT_WAKEABLE', fallback: 'live-inbox' })
-      }
       addRecipient(name)
     }
 

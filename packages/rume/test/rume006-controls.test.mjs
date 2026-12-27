@@ -364,8 +364,7 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     const onlineMsg = await ctx.owner('POST', '/api/messages', { to: ['beta'], text: 'online ping' })
     assert.deepEqual(onlineMsg.json.notWakeable, [])
 
-    // R6-08 (F2): blocked sends never claim queued. On final5 source,
-    // notWakeable only covers queued deliveries; blocked recipients are absent.
+    // R6-08 (F2): pair/rate-limit blocked sends must not claim a queued delivery.
     const okPair1 = await alphaMcp.toolCall(3, 'rume_send', { to: ['worker'], text: 'pair 1/2' })
     assert.equal(okPair1.payload.deliveries.length, 1)
     const okPair2 = await alphaMcp.toolCall(4, 'rume_send', { to: ['worker'], text: 'pair 2/2' })
@@ -373,11 +372,8 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     const blockedPair = await alphaMcp.toolCall(5, 'rume_send', { to: ['worker'], text: 'pair 3 blocked' })
     assert.equal(blockedPair.payload.deliveries.length, 0)
     assert.deepEqual(blockedPair.payload.blocked, [{ recipient: 'worker', reason: 'pair-limit' }])
-    assert.deepEqual(blockedPair.payload.notWakeable, [
-      { recipient: 'worker', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' },
-    ])
-    assert.equal(typeof blockedPair.payload.fallback, 'string')
-    assert.match(blockedPair.payload.fallback, /queued for a live inbox/)
+    assert.deepEqual(blockedPair.payload.notWakeable, [])
+    assert.equal(Object.hasOwn(blockedPair.payload, 'fallback'), false)
     assert.match(blockedPair.payload.note || '', /saved|blocked/i)
     assert.match(blockedPair.payload.note || '', /delivery/i)
 
@@ -385,11 +381,8 @@ test('R6-04/R6-04B/R6-05/R6-06/R6-07/R6-08 NOT_WAKEABLE, RUME-004 to, F1 indirec
     const blockedRate = await alphaMcp.toolCall(6, 'rume_send', { to: ['worker'], text: 'budget 4 blocked' })
     assert.equal(blockedRate.payload.deliveries.length, 0)
     assert.equal(blockedRate.payload.blocked[0]?.reason, 'agent-rate-limit')
-    assert.deepEqual(blockedRate.payload.notWakeable, [
-      { recipient: 'worker', reason: 'NOT_WAKEABLE', fallback: 'live-inbox' },
-    ])
-    assert.equal(typeof blockedRate.payload.fallback, 'string')
-    assert.match(blockedRate.payload.fallback, /queued for a live inbox/)
+    assert.deepEqual(blockedRate.payload.notWakeable, [])
+    assert.equal(Object.hasOwn(blockedRate.payload, 'fallback'), false)
     assert.match(blockedRate.payload.note || '', /saved|blocked/i)
     assert.match(blockedRate.payload.note || '', /delivery/i)
 

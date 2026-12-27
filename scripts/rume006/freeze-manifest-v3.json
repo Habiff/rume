@@ -20,7 +20,6 @@
     "tree": "7d48fe691bdf00592c056c6333494530fd99c987",
     "receipt": "E:/agent-sync/reports/rume-rume004-20261227/FINAL-REPORT.md",
     "preservedBlobs": {
-      "packages/rume/src/mcp.mjs": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d",
       "packages/rume/test/delivery.test.mjs": "00cac247115620ca2d828680156a32bbe96ed0c409c4351cced5cb58940b6da2",
       "packages/rume/test/bridge.test.mjs": "c12d0db5506db093551ad1b0b0ed60a2e63a8a41a1b960ff2d9795ecd90eacae",
       "packages/rume/test/server.test.mjs": "7f4b44d5bcc7428b6e05881545b82b60943f044d297b90a043fddb748971dc32",
@@ -34,10 +33,15 @@
         "toSha256": "185d2f707f06c5aeac1b25a62571ee7e31300c8832db87720c6630be76c0ab5d",
         "reason": "RUME-006 requires effective agentDeliveryLimit and agentDeliveryWindowMs forwarding."
       },
+      "packages/rume/src/mcp.mjs": {
+        "fromSha256": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d",
+        "toSha256": "9b13659e2b6faba276c940e145d4c71e9f52855654d31cdee81101a0e9bf234e",
+        "reason": "Zero-delivery blocked sends report no delivery; queued wording is reserved for actual deliveries."
+      },
       "packages/rume/src/store.mjs": {
         "fromSha256": "05184574337c7cfac537bdad4471b7f2043c154e9656baffef0039bf9bccdff3",
-        "toSha256": "ba84fcc132297f9c523c56f8d6c970a3d75697b3f0c1ca9abaf403788097222f",
-        "reason": "Preserve NOT_WAKEABLE warning for queued deliveries only, deduplicated; never for online recipients."
+        "toSha256": "2c435ba1d7843b819cf5cb74888c429f11c924f846e10b8dbf8c4d900067b539",
+        "reason": "Only actual queued deliveries produce NOT_WAKEABLE/live-inbox; pair/rate-limit blocked recipients produce no warning or delivery."
       }
     }
   },
@@ -46,7 +50,6 @@
     "tree": "7d48fe691bdf00592c056c6333494530fd99c987",
     "receipt": "E:/agent-sync/reports/rume-rume004-20261227/FINAL-REPORT.md",
     "preservedBlobs": {
-      "packages/rume/src/mcp.mjs": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d",
       "packages/rume/test/delivery.test.mjs": "00cac247115620ca2d828680156a32bbe96ed0c409c4351cced5cb58940b6da2",
       "packages/rume/test/bridge.test.mjs": "c12d0db5506db093551ad1b0b0ed60a2e63a8a41a1b960ff2d9795ecd90eacae",
       "packages/rume/test/server.test.mjs": "7f4b44d5bcc7428b6e05881545b82b60943f044d297b90a043fddb748971dc32",
@@ -60,10 +63,15 @@
         "toSha256": "185d2f707f06c5aeac1b25a62571ee7e31300c8832db87720c6630be76c0ab5d",
         "reason": "RUME-006 requires effective agentDeliveryLimit and agentDeliveryWindowMs forwarding."
       },
+      "packages/rume/src/mcp.mjs": {
+        "fromSha256": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d",
+        "toSha256": "9b13659e2b6faba276c940e145d4c71e9f52855654d31cdee81101a0e9bf234e",
+        "reason": "Zero-delivery blocked sends report no delivery; queued wording is reserved for actual deliveries."
+      },
       "packages/rume/src/store.mjs": {
         "fromSha256": "05184574337c7cfac537bdad4471b7f2043c154e9656baffef0039bf9bccdff3",
-        "toSha256": "ba84fcc132297f9c523c56f8d6c970a3d75697b3f0c1ca9abaf403788097222f",
-        "reason": "Preserve NOT_WAKEABLE warning for queued deliveries only, deduplicated; never for online recipients."
+        "toSha256": "2c435ba1d7843b819cf5cb74888c429f11c924f846e10b8dbf8c4d900067b539",
+        "reason": "Only actual queued deliveries produce NOT_WAKEABLE/live-inbox; pair/rate-limit blocked recipients produce no warning or delivery."
       }
     }
   },
@@ -99,7 +107,8 @@
     "duplicateChannelStatus": 409,
     "agentDeliveryLimitForwarded": true,
     "agentDeliveryWindowForwarded": true,
-    "emptyInboxAbort": "key-bound bystander with empty inbox; AbortError and numeric code 20 asserted; worker delivery stays queued"
+    "emptyInboxAbort": "key-bound bystander with empty inbox; AbortError and numeric code 20 asserted; worker delivery stays queued",
+    "blockedSendSemantics": "pair/rate-limit blocked with zero deliveries: blocked[] populated, notWakeable=[], no fallback key; note says no agent delivery"
   },
   "sourceIdentity": {
     "shallowCloneSafe": true,
@@ -188,16 +197,16 @@
       "sha256": "249d0505eceaf2af06f3a9110ed1904f2b0c1857f0d864f776db932b802ad6e0"
     },
     "packages/rume/src/store.mjs": {
-      "bytes": 62604,
-      "sha256": "ba84fcc132297f9c523c56f8d6c970a3d75697b3f0c1ca9abaf403788097222f"
+      "bytes": 62405,
+      "sha256": "2c435ba1d7843b819cf5cb74888c429f11c924f846e10b8dbf8c4d900067b539"
     },
     "packages/rume/src/server.mjs": {
       "bytes": 45662,
       "sha256": "185d2f707f06c5aeac1b25a62571ee7e31300c8832db87720c6630be76c0ab5d"
     },
     "packages/rume/src/mcp.mjs": {
-      "bytes": 40313,
-      "sha256": "1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d"
+      "bytes": 40393,
+      "sha256": "9b13659e2b6faba276c940e145d4c71e9f52855654d31cdee81101a0e9bf234e"
     },
     "packages/rume/src/cli.mjs": {
       "bytes": 51839,
@@ -220,8 +229,8 @@
       "sha256": "d6caff470016a4e2076df6574723b1983e33b7ee2a68a923ce2b6edac243a604"
     },
     "packages/rume/test/rume006-controls.test.mjs": {
-      "bytes": 31633,
-      "sha256": "9dd1ba87c00c743bcc5c1679939faadc0c5f10da4c7a6d7b883b45b048f7ecc3"
+      "bytes": 31264,
+      "sha256": "fb4ddbe3347c88c418587d3f14c74613951ad7b3b4e569eea5f0951cd8ebcd0a"
     },
     "docs/architecture.md": {
       "bytes": 29769,
@@ -276,12 +285,12 @@
       "sha256": "847b291d66b4eddf36404d9c4679e2a683b13c21c1b6604e8b48f815c4638963"
     },
     "scripts/rume006/generate-manifest.mjs": {
-      "bytes": 8620,
-      "sha256": "646056179ade85e9ceca45a9b80bcea7e2ddaba50612f281e14d80486a6943cf"
+      "bytes": 9008,
+      "sha256": "b4e0e2bef5c990f5b88cbc6629b9bb9f1ed798f35f5cf7310dc139c125b626b4"
     },
     "scripts/rume006/verify-manifest.mjs": {
-      "bytes": 7704,
-      "sha256": "79ad4ad1ff3c9c0b82eedbfa9ae7982036516442548b36b209e8ee549098be7f"
+      "bytes": 8440,
+      "sha256": "3c46744ab76ccf2f5aa4b753bad3f2cd9eb49f0ec0e8d4e0e0fb1f351c342af3"
     },
     "scripts/rume006/verify-manager-chain.mjs": {
       "bytes": 3731,

@@ -49,7 +49,6 @@ const final5 = {
   tree: '7d48fe691bdf00592c056c6333494530fd99c987',
   receipt: 'E:/agent-sync/reports/rume-rume004-20261227/FINAL-REPORT.md',
   preservedBlobs: {
-    'packages/rume/src/mcp.mjs': '1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d',
     'packages/rume/test/delivery.test.mjs': '00cac247115620ca2d828680156a32bbe96ed0c409c4351cced5cb58940b6da2',
     'packages/rume/test/bridge.test.mjs': 'c12d0db5506db093551ad1b0b0ed60a2e63a8a41a1b960ff2d9795ecd90eacae',
     'packages/rume/test/server.test.mjs': '7f4b44d5bcc7428b6e05881545b82b60943f044d297b90a043fddb748971dc32',
@@ -63,10 +62,15 @@ const final5 = {
       toSha256: hashed['packages/rume/src/server.mjs'].sha256,
       reason: 'RUME-006 requires effective agentDeliveryLimit and agentDeliveryWindowMs forwarding.',
     },
+    'packages/rume/src/mcp.mjs': {
+      fromSha256: '1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d',
+      toSha256: hashed['packages/rume/src/mcp.mjs'].sha256,
+      reason: 'Zero-delivery blocked sends report no delivery; queued wording is reserved for actual deliveries.',
+    },
     'packages/rume/src/store.mjs': {
       fromSha256: '05184574337c7cfac537bdad4471b7f2043c154e9656baffef0039bf9bccdff3',
       toSha256: hashed['packages/rume/src/store.mjs'].sha256,
-      reason: 'Preserve NOT_WAKEABLE warning for queued deliveries only, deduplicated; never for online recipients.',
+      reason: 'Only actual queued deliveries produce NOT_WAKEABLE/live-inbox; pair/rate-limit blocked recipients produce no warning or delivery.',
     },
   },
 }
@@ -122,6 +126,7 @@ const manifest = {
     agentDeliveryLimitForwarded: true,
     agentDeliveryWindowForwarded: true,
     emptyInboxAbort: 'key-bound bystander with empty inbox; AbortError and numeric code 20 asserted; worker delivery stays queued',
+    blockedSendSemantics: 'pair/rate-limit blocked with zero deliveries: blocked[] populated, notWakeable=[], no fallback key; note says no agent delivery',
   },
   sourceIdentity: {
     shallowCloneSafe: true,

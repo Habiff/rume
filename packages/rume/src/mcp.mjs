@@ -117,7 +117,7 @@ function mapReceipts(response) {
     ...(Array.isArray(response?.deliveries) && response.deliveries.length === 0 && !message.paused
       ? {
           note:
-            'Saved with no agent delivery. Mention a registered agent with @name or pass to, or ask the owner to check the pause setting.',
+            'Saved with no agent delivery. The send was blocked by a pair/rate limit or produced no deliverable recipient. Mention a registered agent with @name or pass to, or ask the owner to check the pause setting.',
         }
       : {}),
   }

@@ -106,6 +106,12 @@ for (const [file, delta] of Object.entries(manifest.parent.mergeDeltas || {})) {
 }
 assert.equal(manifest.parent.mergeDeltas['packages/rume/src/server.mjs'].fromSha256, '644ba62a444aa4abe31a91ae6395753c323197ddbbc8939749f078c29594461e')
 assert.equal(manifest.parent.mergeDeltas['packages/rume/src/store.mjs'].fromSha256, '05184574337c7cfac537bdad4471b7f2043c154e9656baffef0039bf9bccdff3')
+assert.equal(manifest.parent.mergeDeltas['packages/rume/src/mcp.mjs'].fromSha256, '1b2cf253ee5cbbc803540c436788aeadf2e679ded8d8571f17317bf0ed39ca0d')
+assert.equal(manifest.controls.blockedSendSemantics, 'pair/rate-limit blocked with zero deliveries: blocked[] populated, notWakeable=[], no fallback key; note says no agent delivery')
+const mcpSource = readFileSync(resolve('packages/rume/src/mcp.mjs'), 'utf8')
+assert.match(mcpSource, /queued for a live inbox/, 'queued fallback text must remain for real queued deliveries')
+const controlsSource = readFileSync(resolve('packages/rume/test/rume006-controls.test.mjs'), 'utf8')
+assert.match(controlsSource, /R6-08 \(F2\): pair\/rate-limit blocked sends must not claim a queued delivery/)
 
 const runGate = readFileSync(resolve('scripts/rume006/run-gate.sh'), 'utf8')
 const executable = runGate

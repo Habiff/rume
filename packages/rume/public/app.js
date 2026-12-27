@@ -1429,6 +1429,7 @@ function renderAll() {
   const state = API.state
   if (!state) return
   renderTopbar()
+  renderTaskRoom(state)
   renderMentionBar()
   renderComposerHints()
   renderChannels()
@@ -3248,4 +3249,69 @@ function boot() {
   })
 }
 
+const taskDialog = document.getElementById('task-room')
+const taskCall = body => api('/api/tasks', { method: 'POST', body })
+
+document.getElementById('task-open').addEventListener('click', async () => {
+  taskDialog.showModal()
+  const info = document.getElementById('task-capabilities')
+  info.textContent = 'Checking scoped identities…'
+  await refreshState()
+  try {
+    const { agents } = await taskCall({ action: 'capabilities' })
+    info.textContent = agents.map(a => a.name + ': ' + (a.scopes.join(', ') || 'no scopes')).join(' · ') || 'No per-agent keys configured.'
+  } catch (error) { info.textContent = error.message }
+})
+
+function renderTaskRoom(state) {
+  const tasks = state.tasks || []
+  document.getElementById('task-open').textContent = 'Tasks (' + tasks.length + ')'
+  if (!taskDialog.open) return
+  document.getElementById('task-status').textContent = (state.paused ? 'Paused. ' : '') +
+    (tasks.length ? 'Delivery is not execution. Revocation cannot undo work already started.' : 'No task receipts yet.')
+  const list = document.getElementById('task-items')
+  const expanded = new Set([...list.querySelectorAll('details[open]')].map(node => node.dataset.id))
+  list.replaceChildren()
+  for (const task of [...tasks].reverse()) {
+    const row = document.createElement('details')
+    row.dataset.id = task.id
+    row.open = expanded.has(task.id)
+    const summary = document.createElement('summary')
+    const terminal = ['completed', 'cancelled', 'expired', 'failed'].includes(task.state)
+    const end = terminal ? Date.parse(task[task.state + 'At']) : Date.now()
+    const seconds = Math.max(0, Math.floor((end - Date.parse(task.createdAt)) / 1000))
+    summary.textContent = [task.sender + ' → ' + task.recipient, task.state, task.approval.state,
+      seconds + 's elapsed', 'attempt ' + (task.attempt + 1)].join(' · ')
+    const receipt = document.createElement('pre')
+    receipt.textContent = JSON.stringify({ id: task.id, correlation: task.correlationId, scope: task.capabilityScope,
+      expires: task.expiresAt, payload: task.payload, approval: task.approval, result: task.result,
+      failure: task.failure, lateResult: task.lateResult }, null, 2) + '\n\n' +
+      task.timeline.map(e => [e.at, e.actor, e.state, e.note].filter(Boolean).join(' · ')).join('\n')
+    row.append(summary, receipt)
+    const control = (action, label) => {
+      const button = document.createElement('button')
+      button.className = 'pill-btn'
+      button.textContent = label
+      button.onclick = async () => {
+        button.disabled = true
+        try {
+          await taskCall({ action, id: task.id, attemptId: task.attemptId, fingerprint: task.approval.fingerprint })
+          await refreshState()
+        } catch (error) {
+          document.getElementById('task-status').textContent = error.message
+          button.disabled = false
+        }
+      }
+      row.append(button)
+    }
+    if (task.state === 'queued' && task.approval.state === 'pending') {
+      if (!state.paused) control('approve', 'Approve exact attempt')
+      control('deny', 'Deny')
+    } else if (!terminal) control('revoke', 'Revoke execution')
+    if (!state.paused && task.state === 'failed' && task.attempt < 4 && Date.parse(task.expiresAt) > Date.now()) control('retry', 'Retry')
+    list.append(row)
+  }
+}
+
+taskDialog.addEventListener('close', () => document.getElementById('task-items').replaceChildren())
 boot()

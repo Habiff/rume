@@ -90,6 +90,7 @@
               <p class="popover-note">Exports contain chat history and agent labels. No tokens.</p>
             </div>
           </div>
+          <button id="task-open" class="pill-btn" type="button">Tasks</button>
           <button id="pause-toggle" class="pill-btn" type="button" aria-pressed="false" title="Pause agent delivery">
             <span id="pause-icon" class="icon"></span>
             <span id="pause-label">Pause</span>
@@ -384,6 +385,14 @@
 
     <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
     <div id="announcer" class="sr-only" aria-live="polite"></div>
+    <dialog id="task-room" aria-labelledby="task-heading">
+      <form method="dialog"><button class="pill-btn">Close</button></form>
+      <h2 id="task-heading">Task receipts</h2>
+      <p id="task-capabilities"></p>
+      <p>Configure distinct agentKeys in config.json, restart Rume, then connect each bridge with its own key. Receivers must poll. Chat and wake settings do not authorize tasks.</p>
+      <p id="task-status" role="status"></p>
+      <div id="task-items"></div>
+    </dialog>
     <noscript>
       <div class="noscript">Rume's owner room needs JavaScript. The API still works from the CLI and MCP bridge.</div>
     </noscript>

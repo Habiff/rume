@@ -3224,3 +3224,21 @@ code {
 .update-backup code {
   font-family: var(--font-mono);
 }
+
+#task-room {
+  width: min(44rem, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+  background: var(--panel);
+  color: var(--bone);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+}
+#task-room::backdrop { background: rgba(0, 0, 0, .65); }
+#task-room form { float: right; }
+#task-room p { color: var(--steel); margin: .8rem 0; }
+#task-room details { border-top: 1px solid var(--hair); padding: .9rem 0; }
+#task-room summary { cursor: pointer; color: var(--solar-300); }
+#task-room pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .8rem 0; }
+#task-room button { margin-right: .5rem; }

@@ -808,6 +808,7 @@ test('MCP bridge registers, runs every tool, heartbeats and keeps stdout clean',
       'rume_channels',
       'rume_check',
       'rume_forget_fact',
+      'rume_harness',
       'rume_inbox',
       'rume_list_agents',
       'rume_list_facts',
@@ -819,7 +820,26 @@ test('MCP bridge registers, runs every tool, heartbeats and keeps stdout clean',
       'rume_task',
       'rume_whoami',
     ])
+    const harnessTool = listed.result.tools.find((t) => t.name === 'rume_harness')
     const sendTool = listed.result.tools.find((t) => t.name === 'rume_send')
+    assert.deepEqual(harnessTool.inputSchema.properties.action.enum.sort(), [
+      'ack', 'challenge', 'complete', 'connect', 'fail', 'heartbeat', 'poll', 'start',
+    ])
+    assert.equal(harnessTool.annotations.readOnlyHint, false)
+    for (const name of ['rume_whoami', 'rume_list_agents', 'rume_channels']) {
+      const tool = listed.result.tools.find((entry) => entry.name === name)
+      assert.equal(tool.annotations.readOnlyHint, true)
+    }
+    assert.match(harnessTool.description, /Event delivery is not execution/)
+    for (const name of names) {
+      const tool = listed.result.tools.find((entry) => entry.name === name)
+      assert.equal(typeof tool.description, 'string', `${name} description`)
+      assert.ok(tool.description.length > 0, `${name} description non-empty`)
+      assert.equal(typeof tool.inputSchema, 'object', `${name} schema`)
+      assert.equal(tool.inputSchema.type, 'object', `${name} schema type`)
+      assert.equal(typeof tool.annotations, 'object', `${name} annotations`)
+      assert.equal(tool.annotations.openWorldHint, false, `${name} closed-world`)
+    }
     assert.match(sendTool.description, /Do not resend/i)
     assert.deepEqual(sendTool.inputSchema.required, ['text'])
 

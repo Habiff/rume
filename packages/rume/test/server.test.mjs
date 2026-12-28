@@ -1520,6 +1520,7 @@ test('two MCP bridges run a full question, reply, check and resolve exchange on 
       'rume_channels',
       'rume_check',
       'rume_forget_fact',
+      'rume_harness',
       'rume_inbox',
       'rume_list_agents',
       'rume_list_facts',
@@ -1531,6 +1532,12 @@ test('two MCP bridges run a full question, reply, check and resolve exchange on 
       'rume_task',
       'rume_whoami',
     ])
+    for (const name of listed.result.tools.map(tool => tool.name)) {
+      const tool = listed.result.tools.find(entry => entry.name === name)
+      assert.equal(tool.inputSchema.type, 'object', `${name} schema`)
+      assert.equal(typeof tool.annotations, 'object', `${name} annotations`)
+      assert.equal(tool.annotations.openWorldHint, false, `${name} closed-world`)
+    }
 
     // Codex asks Claude a question.
     const sent = toolResult(

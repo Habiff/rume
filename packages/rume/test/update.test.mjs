@@ -22,6 +22,7 @@ import {
   verifyFileSha256,
 } from '../src/update.mjs'
 import { startRumeServer } from '../src/server.mjs'
+import { RumeStore } from '../src/store.mjs'
 
 const release = (version, assets = []) => async () => ({
   ok: true,
@@ -499,6 +500,94 @@ test('owner room endpoint serves the cached notice and respects updateCheck:fals
       assert.equal(agent.status, 403)
     } finally {
       await server.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('legacy data without harness collections upgrades to validated empty collections', () => {
+  const dir = home()
+  const file = join(dir, 'rume-data.json')
+  const legacy = {
+    version: 1,
+    workspace: { id: 'legacy-workspace', name: 'Legacy room', createdAt: '2026-01-01T00:00:00.000Z' },
+    settings: { paused: false, defaultAgent: null, pauseAudit: [] },
+    agents: {},
+    channels: [{ name: 'general', topic: 'Team-wide questions and handoffs', createdAt: '2026-01-01T00:00:00.000Z' }],
+    messages: [{
+      id: 'old-message',
+      threadId: 'old-message',
+      author: 'owner',
+      authorRole: 'owner',
+      text: 'keep me',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }],
+    deliveries: [],
+    tasks: [],
+    pairLog: [],
+    agentDeliveryLog: [],
+    wakeEvents: [],
+    meter: {},
+  }
+  const serialized = JSON.stringify(legacy)
+  writeFileSync(file, serialized)
+  try {
+    const store = new RumeStore({ file })
+    assert.deepEqual(store.data.harnessConnectors, [])
+    assert.deepEqual(store.data.harnessEvents, [])
+    assert.deepEqual(store.data.harnessDeliveries, [])
+    assert.deepEqual(store.data.harnessChallenges, [])
+    assert.equal(store.data.harnessSeq, 0)
+    assert.equal(store.data.workspace.id, 'legacy-workspace')
+    assert.equal(store.data.messages.length, 1)
+    assert.equal(store.data.messages[0].text, 'keep me')
+    // Loading a legacy workspace does not rewrite it until a real mutation.
+    assert.equal(readFileSync(file, 'utf8'), serialized)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('malformed harness collections fail closed and preserve original bytes', () => {
+  for (const [key, value] of [
+    ['harnessConnectors', {}],
+    ['harnessEvents', 'bad'],
+    ['harnessDeliveries', null],
+    ['harnessChallenges', 7],
+  ]) {
+    const dir = home()
+    const file = join(dir, 'rume-data.json')
+    const malformed = { version: 1, messages: [], [key]: value }
+    const serialized = JSON.stringify(malformed)
+    writeFileSync(file, serialized)
+    try {
+      assert.throws(() => new RumeStore({ file }), /Invalid Rume data/)
+      assert.equal(readFileSync(file, 'utf8'), serialized)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('structurally malformed harness records fail closed without rewriting', () => {
+  for (const [key, value] of [
+    ['harnessConnectors', [{}]],
+    ['harnessConnectors', [null]],
+    ['harnessConnectors', ['bad']],
+    ['harnessEvents', [{}]],
+    ['harnessEvents', [null]],
+    ['harnessDeliveries', [{}]],
+    ['harnessDeliveries', ['bad']],
+  ]) {
+    const dir = home()
+    const file = join(dir, 'rume-data.json')
+    const malformed = { version: 1, messages: [], [key]: value }
+    const serialized = JSON.stringify(malformed)
+    writeFileSync(file, serialized)
+    try {
+      assert.throws(() => new RumeStore({ file }), /Invalid Rume data/)
+      assert.equal(readFileSync(file, 'utf8'), serialized)
+    } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   }

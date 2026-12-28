@@ -409,6 +409,10 @@ export class RumeStore {
       pairLog: [],
       agentDeliveryLog: [],
       wakeEvents: [],
+      harnessConnectors: [],
+      harnessEvents: [],
+      harnessDeliveries: [],
+      harnessChallenges: [],
       harnessSeq: 0,
       meter: normalizeMeter(raw.meter, nowIso),
     }
@@ -490,10 +494,12 @@ export class RumeStore {
         .slice(-10000)
     }
     for (const key of ['harnessConnectors', 'harnessEvents', 'harnessDeliveries', 'harnessChallenges']) {
-      if (raw[key] !== undefined) {
-        if (!Array.isArray(raw[key])) throw new Error(`Invalid harness ${key} storage.`)
-        data[key] = raw[key].filter(entry => entry && typeof entry === 'object')
+      if (raw[key] === undefined) continue
+      if (!Array.isArray(raw[key])) throw new Error(`Invalid harness ${key} storage.`)
+      if (raw[key].some(entry => !isPlainObject(entry))) {
+        throw new Error(`Invalid harness ${key} record.`)
       }
+      data[key] = raw[key]
     }
     if (raw.harnessSeq !== undefined) {
       if (!Number.isSafeInteger(raw.harnessSeq) || raw.harnessSeq < 0) throw new Error('Invalid harness sequence.')

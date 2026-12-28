@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { startRumeServer } from '../src/server.mjs'
 import { RumeClient } from '../src/client.mjs'
 import { secretProof } from '../src/harness.mjs'
+import { TOOL_DEFINITIONS } from '../src/mcp.mjs'
 
 const OWNER = 'owner-harness-contract-test'
 const KEYS = {
@@ -366,6 +367,70 @@ test('expired and stale sessions cannot start new work; old result stays idempot
   })
   assert.equal(first.state, 'completed')
   assert.equal(again.duplicate, true)
+})
+
+test('all MCP tools require agent auth and rume_harness requires a bound agent key', async t => {
+  const r = await fixture(t)
+  const file = join(r.home, 'rume-data.json')
+  const before = readFileSync(file, 'utf8')
+  for (const { name } of TOOL_DEFINITIONS) {
+    const body = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name, arguments: {} },
+    })
+    for (const [label, token] of [
+      ['missing', ''],
+      ['invalid', 'not-a-rume-key'],
+      ['owner', OWNER],
+    ]) {
+      const response = await fetch(r.server.url + '/mcp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body,
+      })
+      assert.equal(response.status, 401, `${name} ${label}`)
+    }
+  }
+  // A shared key can use ordinary tools with an explicit agent, but harness
+  // actions must still be rejected because no per-agent key was proved.
+  const sharedWho = await fetch(r.server.url + '/mcp?agent=beta', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer shared-harness-test-key',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'rume_whoami', arguments: {} },
+    }),
+  })
+  assert.equal(sharedWho.status, 200)
+  assert.equal((await sharedWho.json()).result.isError, undefined)
+  const shared = await fetch(r.server.url + '/mcp?agent=beta', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer shared-harness-test-key',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'rume_harness', arguments: { action: 'challenge' } },
+    }),
+  })
+  assert.equal(shared.status, 200)
+  const payload = await shared.json()
+  assert.equal(payload.result.isError, true)
+  assert.match(payload.result.content[0].text, /agent key/i)
+  assert.equal(readFileSync(file, 'utf8'), before)
 })
 
 test('malformed connector records fail closed without losing original data', async t => {

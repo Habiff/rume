@@ -394,6 +394,7 @@ test('all MCP tools require agent auth and rume_harness requires a bound agent k
         body,
       })
       assert.equal(response.status, 401, `${name} ${label}`)
+      assert.equal(readFileSync(file, 'utf8'), before, `${name} ${label} no mutation`)
     }
   }
   // A shared key can use ordinary tools with an explicit agent, but harness
@@ -419,6 +420,8 @@ test('all MCP tools require agent auth and rume_harness requires a bound agent k
   const afterWhoami = readFileSync(file, 'utf8')
   assert.notEqual(afterWhoami, before)
   assert.equal(JSON.parse(afterWhoami).agents.beta.client, 'remote-mcp')
+  const beforeDenied = readFileSync(file, 'utf8')
+  assert.equal(beforeDenied, afterWhoami)
   const shared = await fetch(r.server.url + '/mcp?agent=beta', {
     method: 'POST',
     headers: {
@@ -436,7 +439,8 @@ test('all MCP tools require agent auth and rume_harness requires a bound agent k
   const payload = await shared.json()
   assert.equal(payload.result.isError, true)
   assert.match(payload.result.content[0].text, /agent key/i)
-  assert.equal(readFileSync(file, 'utf8'), afterWhoami)
+  const afterDenied = readFileSync(file, 'utf8')
+  assert.equal(afterDenied, beforeDenied)
 })
 
 test('malformed connector records fail closed without losing original data', async t => {

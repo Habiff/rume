@@ -593,12 +593,17 @@ test('real spawned stdio MCP bridge reconnects after server restart and receives
     const beta = directory.agents.find(agent => agent.name === 'beta')
     return beta?.online && Date.parse(beta.lastSeen) > restartedAt
   }, 8000, 'stdio reconnect')
+  const text = 'bridge reconnected after restart'
   rpc(3, 'tools/call', {
     name: 'rume_send',
-    arguments: { to: 'alpha', text: 'bridge reconnected after restart' },
+    arguments: { to: 'alpha', text },
   })
   const response = await waitFor(() => lines.find(line => line.id === 3), 5000, 'post-restart tool call')
   assert.equal(response.result.isError, undefined, JSON.stringify(response))
-  assert.ok(response.result.structuredContent.deliveries.some(delivery => delivery.recipient === 'alpha'))
-  assert.ok(server.store.data.messages.some(message => message.text === 'bridge reconnected after restart'))
+  assert.equal(response.result.structuredContent.deliveries.filter(delivery => delivery.recipient === 'alpha').length, 1)
+  const delivered = server.store.data.messages.filter(message => message.text === `@alpha ${text}`)
+  assert.equal(delivered.length, 1)
+  assert.equal(server.store.data.deliveries.filter(delivery =>
+    delivery.messageId === delivered[0].id && delivery.recipient === 'alpha'
+  ).length, 1)
 })

@@ -203,13 +203,21 @@ test('fault injection: malformed completed receipts are rejected before persiste
   const proof = { id: task.id, attemptId: task.attemptId, correlationId: task.correlationId }
   store.takeTasks({ recipient: 'beta' })
   assert.throws(() => store.acknowledgeTask(task.id, proof), { code: 'recipient-required' })
+  assert.throws(() => store.acknowledgeTask(task.id, { ...proof, actor: 'gamma' }), { code: 'recipient-required' })
   assert.throws(() => store.startTask(task.id, proof), { code: 'recipient-required' })
   store.acknowledgeTask(task.id, { ...proof, actor: 'beta' })
   assert.throws(() => store.startTask(task.id, { ...proof, actor: 'gamma' }), { code: 'recipient-required' })
   store.startTask(task.id, { ...proof, actor: 'beta' })
   store.completeTask(task.id, { ...proof, actor: 'beta', result: { totalCents: 1 } })
   const disk = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(normalizeTask(disk.tasks[0]).result.totalCents, 1)
+  const stored = disk.tasks[0]
+  assert.equal(stored.recipient, 'beta')
+  assert.equal(stored.state, 'completed')
+  assert.deepEqual(stored.result, { totalCents: 1 })
+  const normalized = normalizeTask(stored)
+  assert.ok(normalized, 'valid completed beta receipt must survive normalization')
+  assert.deepEqual(normalized.result, stored.result)
+  assert.deepEqual(new RumeStore({ file }).data.tasks[0].result, stored.result)
   for (const result of [[], 'bad', {}, { totalCents: 1, oversized: 'x'.repeat(20000) }]) {
     const damaged = { ...disk, tasks: [{ ...disk.tasks[0], result }] }
     assert.equal(normalizeTask(damaged.tasks[0]), null)

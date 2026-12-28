@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startRumeServer } from '../src/server.mjs'
-import { RumeClient } from '../src/client.mjs'
+import { RumeClient, isConnectionError } from '../src/client.mjs'
 import { normalizeTask, taskFingerprint } from '../src/tasks.mjs'
 import { runReceipt } from '../src/receipt-runner.mjs'
 
@@ -31,21 +31,11 @@ const CREATE = {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const proof = ({ id, attemptId, correlationId }) => ({ id, attemptId, correlationId })
 
-function isConnectionError(error) {
-  const code = String(error?.code || '')
-  return code === 'network' || code === 'timeout' || error?.cause?.code === 'ECONNREFUSED' ||
-    error?.cause?.code === 'ECONNRESET' || error?.cause?.code === 'EPIPE'
-}
-
 async function waitFor(fn, timeoutMs = 8000, label = 'condition') {
   const started = Date.now()
   for (;;) {
-    try {
-      const value = await fn()
-      if (value) return value
-    } catch (error) {
-      if (!isConnectionError(error)) throw error
-    }
+    const value = await fn()
+    if (value) return value
     if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for ${label}`)
     await sleep(25)
   }
@@ -155,6 +145,23 @@ test('explicit id and idempotency-only task survive restart with canonical ident
 
   const tampered = r.disk()
   const keyedRecord = tampered.tasks.find(task => task.id === keyedOnlyFirst.task.id)
+  for (const record of [keyedRecord, tampered.tasks.find(task => task.id === 'id-only-restart')]) {
+    const { requestId, explicitId, allocatedId, ...previous } = record
+    assert.equal(requestId, record === keyedRecord ? '' : record.id)
+    assert.equal(explicitId, requestId)
+    assert.equal(allocatedId, record.id)
+    for (const stored of [previous, record]) {
+      const restored = normalizeTask(stored)
+      assert.ok(restored)
+      assert.equal(restored.id, record.id)
+      assert.equal(restored.fingerprint, record.fingerprint)
+      assert.deepEqual(restored.approval, record.approval)
+      assert.equal(normalizeTask({ ...stored, fingerprint: '0'.repeat(64) }), null)
+      assert.equal(normalizeTask({ ...stored, approval: { ...stored.approval, fingerprint: '0'.repeat(64) } }), null)
+    }
+    assert.equal(normalizeTask({ ...previous, allocatedId }), null)
+    assert.equal(normalizeTask({ ...previous, requestId, explicitId }), null)
+  }
   const tamperedId = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, requestId: 'forged' } : task) }
   assert.equal(normalizeTask(tamperedId.tasks.find(task => task.id === keyedOnlyFirst.task.id)), null)
   const tamperedKey = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, idempotencyKey: 'forged-key' } : task) }
@@ -558,13 +565,33 @@ test('real spawned stdio MCP bridge reconnects after server restart and receives
   await waitFor(() => lines.find(line => line.id === 1), 5000, 'stdio initialize')
   rpc(2, 'notifications/initialized', {})
   await waitFor(() => server.store.data.agents.beta, 5000, 'stdio registration')
+  const originalPort = server.port
   await server.close()
+  const restartedAt = Date.now()
   await start()
-  assert.equal(server.port, activePort)
+  assert.equal(server.port, originalPort)
+  const owner = new RumeClient({ url: server.url, ownerToken: OWNER })
+  const deadline = Date.now() + 8000
   await waitFor(async () => {
-    const agents = await new RumeClient({ url: server.url, ownerToken: OWNER }).agents('owner')
-    const list = Array.isArray(agents) ? agents : agents.agents
-    return list.find(agent => agent.name === 'beta')?.online
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) return false
+    let directory, timer
+    try {
+      // Include owner identity verification and response body reads in the deadline.
+      directory = await Promise.race([
+        owner.agents('owner'),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Timed out waiting for stdio reconnect')), remaining)
+        }),
+      ])
+    } catch (error) {
+      if (error.status || !isConnectionError(error)) throw error
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
+    const beta = directory.agents.find(agent => agent.name === 'beta')
+    return beta?.online && Date.parse(beta.lastSeen) > restartedAt
   }, 8000, 'stdio reconnect')
   rpc(3, 'tools/call', {
     name: 'rume_send',

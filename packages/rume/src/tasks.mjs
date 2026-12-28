@@ -215,7 +215,7 @@ export function normalizeTask(raw) {
   if (raw.approvalRequired && raw.approval.state === 'approved' &&
       !timeline.some(e => e.actor === 'owner' && e.attemptId === raw.attemptId && e.at === raw.approval.approvedAt)) return null
   if (raw.approval.fingerprint !== envelope(normalized)) return null
-  const hasStoredIdentity = raw.requestId !== undefined || raw.explicitId !== undefined
+  const hasStoredIdentity = ['requestId', 'explicitId', 'allocatedId'].some(key => Object.hasOwn(raw, key))
   const fingerprintBase = {
     sender: raw.sender, recipient: raw.recipient, capabilityScope, payload,
     correlationId: raw.correlationId, ttlMs: Date.parse(raw.expiresAt) - Date.parse(raw.createdAt),
@@ -224,7 +224,7 @@ export function normalizeTask(raw) {
   const generatedId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.id)
   if (hasStoredIdentity) {
     if (typeof raw.requestId !== 'string' || typeof raw.explicitId !== 'string' ||
-        typeof raw.generatedId !== 'string' || raw.requestId !== raw.explicitId) return null
+        typeof raw.allocatedId !== 'string' || raw.requestId !== raw.explicitId) return null
     if (raw.id !== raw.allocatedId) return null
     if (raw.explicitId) {
       if (raw.id !== raw.explicitId) return null

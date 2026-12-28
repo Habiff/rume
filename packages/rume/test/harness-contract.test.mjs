@@ -342,8 +342,8 @@ test('expired and stale sessions cannot start new work; old result stays idempot
     action: 'start', sessionId: session.sessionId, eventId: event.id, deliveryId: event.deliveryId,
     taskId: event.taskId, attemptId: event.attemptId, correlationId: event.correlationId,
   }), { code: 'session-expired' })
-  const challenge = await r.agentHarness('beta', { action: 'challenge', connectorId: connector.id })
   const rotated = await r.ownerHarness({ action: 'rotate', connectorId: connector.id })
+  const challenge = await r.agentHarness('beta', { action: 'challenge', connectorId: connector.id })
   const reconnect = await r.agentHarness('beta', {
     action: 'connect',
     connectorId: connector.id,

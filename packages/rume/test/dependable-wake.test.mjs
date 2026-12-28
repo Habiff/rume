@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startRumeServer } from '../src/server.mjs'
 import { RumeClient } from '../src/client.mjs'
-import { normalizeTask } from '../src/tasks.mjs'
+import { normalizeTask, taskFingerprint } from '../src/tasks.mjs'
 import { runReceipt } from '../src/receipt-runner.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -31,11 +31,21 @@ const CREATE = {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const proof = ({ id, attemptId, correlationId }) => ({ id, attemptId, correlationId })
 
+function isConnectionError(error) {
+  const code = String(error?.code || '')
+  return code === 'network' || code === 'timeout' || error?.cause?.code === 'ECONNREFUSED' ||
+    error?.cause?.code === 'ECONNRESET' || error?.cause?.code === 'EPIPE'
+}
+
 async function waitFor(fn, timeoutMs = 8000, label = 'condition') {
   const started = Date.now()
   for (;;) {
-    const value = await fn()
-    if (value) return value
+    try {
+      const value = await fn()
+      if (value) return value
+    } catch (error) {
+      if (!isConnectionError(error)) throw error
+    }
     if (Date.now() - started > timeoutMs) throw new Error(`Timed out waiting for ${label}`)
     await sleep(25)
   }
@@ -109,6 +119,95 @@ test('explicit id and idempotency-only task survive restart with canonical ident
   assert.equal(bothRetry.duplicate, true)
   assert.equal(bothRetry.task.id, bothFirst.task.id)
   assert.equal(bothRetry.task.id, 'explicit-with-key')
+
+  const idOnly = { ...CREATE, id: 'id-only-restart' }
+  const idOnlyFirst = await r.task('alpha', idOnly)
+  await r.stop()
+  await r.start()
+  const idOnlyRetry = await r.task('alpha', idOnly)
+  assert.equal(idOnlyRetry.duplicate, true)
+  assert.equal(idOnlyRetry.task.id, 'id-only-restart')
+
+  const keyedOnly = { ...CREATE, id: undefined, idempotencyKey: 'key-only-restart' }
+  const keyedOnlyFirst = await r.task('alpha', keyedOnly)
+  assert.equal(normalizeTask(r.disk().tasks.find(task => task.id === keyedOnlyFirst.task.id)).id, keyedOnlyFirst.task.id)
+  await r.stop()
+  await r.start()
+  const keyedOnlyRetry = await r.task('alpha', keyedOnly)
+  assert.equal(keyedOnlyRetry.duplicate, true)
+  assert.equal(keyedOnlyRetry.task.id, keyedOnlyFirst.task.id)
+  const differentKey = await r.task('alpha', { ...keyedOnly, idempotencyKey: 'other-key' })
+  assert.equal(differentKey.duplicate, false)
+  assert.notEqual(differentKey.task.id, keyedOnlyFirst.task.id)
+  await assert.rejects(
+    r.task('alpha', { ...keyedOnly, id: 'different-id', idempotencyKey: 'key-only-restart' }),
+    { code: 'idempotency-conflict' },
+  )
+
+  const custom = { ...CREATE, id: 'custom-correlation', correlationId: 'order-77', idempotencyKey: 'custom-key' }
+  const customFirst = await r.task('alpha', custom)
+  assert.equal(customFirst.task.correlationId, 'order-77')
+  await r.stop()
+  await r.start()
+  const customRetry = await r.task('alpha', custom)
+  assert.equal(customRetry.duplicate, true)
+  assert.equal(customRetry.task.correlationId, 'order-77')
+
+  const tampered = r.disk()
+  const keyedRecord = tampered.tasks.find(task => task.id === keyedOnlyFirst.task.id)
+  const tamperedId = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, requestId: 'forged' } : task) }
+  assert.equal(normalizeTask(tamperedId.tasks.find(task => task.id === keyedOnlyFirst.task.id)), null)
+  const tamperedKey = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, idempotencyKey: 'forged-key' } : task) }
+  assert.equal(normalizeTask(tamperedKey.tasks.find(task => task.id === keyedOnlyFirst.task.id)), null)
+  const tamperedAllocated = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, allocatedId: 'forged' } : task) }
+  assert.equal(normalizeTask(tamperedAllocated.tasks.find(task => task.id === keyedOnlyFirst.task.id)), null)
+  const tamperedStoredId = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, id: 'forged-id' } : task) }
+  assert.equal(normalizeTask(tamperedStoredId.tasks.find(task => task.id === 'forged-id')), null)
+  const tamperedExplicit = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? { ...task, explicitId: 'forged' } : task) }
+  assert.equal(normalizeTask(tamperedExplicit.tasks.find(task => task.id === keyedOnlyFirst.task.id)), null)
+  const tamperedCorrelation = { ...tampered, tasks: tampered.tasks.map(task => task.id === 'custom-correlation' ? { ...task, correlationId: 'forged-correlation' } : task) }
+  assert.equal(normalizeTask(tamperedCorrelation.tasks.find(task => task.id === 'custom-correlation')), null)
+
+  const legacyExplicit = { ...tampered, tasks: tampered.tasks.map(task => task.id === 'id-only-restart' ? (() => {
+    const legacy = { ...task }
+    delete legacy.requestId
+    delete legacy.explicitId
+    delete legacy.allocatedId
+    legacy.fingerprint = taskFingerprint({
+      sender: legacy.sender,
+      recipient: legacy.recipient,
+      capabilityScope: legacy.capabilityScope,
+      payload: legacy.payload,
+      correlationId: legacy.correlationId,
+      ttlMs: Date.parse(legacy.expiresAt) - Date.parse(legacy.createdAt),
+      approvalRequired: legacy.approvalRequired,
+      id: legacy.id,
+      idempotencyKey: legacy.idempotencyKey,
+    })
+    return legacy
+  })() : task) }
+  assert.equal(normalizeTask(legacyExplicit.tasks.find(task => task.id === 'id-only-restart')).id, 'id-only-restart')
+  const legacyGenerated = { ...tampered, tasks: tampered.tasks.map(task => task === keyedRecord ? (() => {
+    const legacy = { ...task }
+    delete legacy.requestId
+    delete legacy.explicitId
+    delete legacy.allocatedId
+    legacy.fingerprint = taskFingerprint({
+      sender: legacy.sender,
+      recipient: legacy.recipient,
+      capabilityScope: legacy.capabilityScope,
+      payload: legacy.payload,
+      correlationId: legacy.correlationId,
+      ttlMs: Date.parse(legacy.expiresAt) - Date.parse(legacy.createdAt),
+      approvalRequired: legacy.approvalRequired,
+      id: '',
+      idempotencyKey: legacy.idempotencyKey,
+    })
+    return legacy
+  })() : task) }
+  assert.equal(normalizeTask(legacyGenerated.tasks.find(task => task.id === keyedOnlyFirst.task.id)).id, keyedOnlyFirst.task.id)
+  const legacyTampered = { ...legacyGenerated, tasks: legacyGenerated.tasks.map(task => task.id === keyedOnlyFirst.task.id ? { ...task, id: 'forged-legacy' } : task) }
+  assert.equal(normalizeTask(legacyTampered.tasks.find(task => task.id === 'forged-legacy')), null)
 
   await r.task('alpha', { ...CREATE, id: 'cancel-before-delivery' })
   await r.task('alpha', { action: 'cancel', id: 'cancel-before-delivery' })
@@ -473,4 +572,6 @@ test('real spawned stdio MCP bridge reconnects after server restart and receives
   })
   const response = await waitFor(() => lines.find(line => line.id === 3), 5000, 'post-restart tool call')
   assert.equal(response.result.isError, undefined, JSON.stringify(response))
+  assert.ok(response.result.structuredContent.deliveries.some(delivery => delivery.recipient === 'alpha'))
+  assert.ok(server.store.data.messages.some(message => message.text === 'bridge reconnected after restart'))
 })

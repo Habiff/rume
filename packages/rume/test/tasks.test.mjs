@@ -202,8 +202,11 @@ test('fault injection: malformed completed receipts are rejected before persiste
   const { task } = store.createTask({ id: 'done', to: 'beta', capabilityScope: ['receipt.sum'], payload: { cents: [1] } }, { sender: 'alpha', role: 'agent' })
   const proof = { id: task.id, attemptId: task.attemptId, correlationId: task.correlationId }
   store.takeTasks({ recipient: 'beta' })
-  store.acknowledgeTask(task.id, proof)
-  store.startTask(task.id, proof)
+  assert.throws(() => store.acknowledgeTask(task.id, proof), { code: 'recipient-required' })
+  assert.throws(() => store.startTask(task.id, proof), { code: 'recipient-required' })
+  store.acknowledgeTask(task.id, { ...proof, actor: 'beta' })
+  assert.throws(() => store.startTask(task.id, { ...proof, actor: 'gamma' }), { code: 'recipient-required' })
+  store.startTask(task.id, { ...proof, actor: 'beta' })
   store.completeTask(task.id, { ...proof, actor: 'beta', result: { totalCents: 1 } })
   const disk = JSON.parse(readFileSync(file, 'utf8'))
   assert.equal(normalizeTask(disk.tasks[0]).result.totalCents, 1)

@@ -59,16 +59,15 @@ async function fixture(t) {
     await stop()
     rmSync(home, { recursive: true, force: true })
   })
-  const owner = new RumeClient({ url: server.url, ownerToken: OWNER })
   const agent = name => new RumeClient({ url: server.url, agentKey: KEYS[name] })
-  const ownerHarness = body => owner.request('POST', '/api/harness', { body, auth: 'owner' })
+  const ownerHarness = body => new RumeClient({ url: server.url, ownerToken: OWNER }).request('POST', '/api/harness', { body, auth: 'owner' })
   const agentHarness = (name, body) => agent(name).request('POST', '/api/harness', { body, auth: 'agent' })
   const task = (name, body) => agent(name).task(body)
   return {
     home,
     start,
     stop,
-    owner,
+    get owner() { return new RumeClient({ url: server.url, ownerToken: OWNER }) },
     agent,
     ownerHarness,
     agentHarness,
@@ -303,8 +302,8 @@ test('reconnect/restart resumes cursor without duplicate task or result', async 
   await finish(r, session, event)
   await r.stop()
   await r.start()
-  const challenge = await r.agentHarness('beta', { action: 'challenge', connectorId: connector.id })
   const rotated = await r.ownerHarness({ action: 'rotate', connectorId: connector.id })
+  const challenge = await r.agentHarness('beta', { action: 'challenge', connectorId: connector.id })
   const reconnect = await r.agentHarness('beta', {
     action: 'connect',
     connectorId: connector.id,
@@ -319,6 +318,13 @@ test('reconnect/restart resumes cursor without duplicate task or result', async 
   assert.equal(r.disk().harnessDeliveries.length, 1)
   assert.equal(r.disk().tasks.filter(task => task.id === 'restart-task').length, 1)
   assert.deepEqual(r.disk().tasks.find(task => task.id === 'restart-task').result, { totalCents: 800 })
+  await r.ownerHarness({ action: 'revoke', connectorId: connector.id, reason: 'restart test' })
+  const state = await r.owner.state()
+  assert.equal(state.harness.connectors[0].state, 'revoked')
+  assert.equal(state.harness.connectors[0].secret, undefined)
+  await assert.rejects(r.agentHarness('beta', {
+    action: 'poll', sessionId: reconnect.sessionId, after: event.seq,
+  }), { code: 'connector-paused' })
 })
 
 test('expired and stale sessions cannot start new work; old result stays idempotent', async t => {
@@ -337,11 +343,12 @@ test('expired and stale sessions cannot start new work; old result stays idempot
     taskId: event.taskId, attemptId: event.attemptId, correlationId: event.correlationId,
   }), { code: 'session-expired' })
   const challenge = await r.agentHarness('beta', { action: 'challenge', connectorId: connector.id })
+  const rotated = await r.ownerHarness({ action: 'rotate', connectorId: connector.id })
   const reconnect = await r.agentHarness('beta', {
     action: 'connect',
     connectorId: connector.id,
     nonce: challenge.nonce,
-    proof: secretProof((await r.ownerHarness({ action: 'rotate', connectorId: connector.id })).secret, challenge),
+    proof: secretProof(rotated.secret, challenge),
   })
   await r.agentHarness('beta', {
     action: 'start', sessionId: reconnect.sessionId, eventId: event.id, deliveryId: event.deliveryId,

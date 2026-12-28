@@ -214,11 +214,33 @@ export function normalizeTask(raw) {
       !timeline.some(e => e.state === raw.state && e.attemptId === raw.attemptId)) return null
   if (raw.approvalRequired && raw.approval.state === 'approved' &&
       !timeline.some(e => e.actor === 'owner' && e.attemptId === raw.attemptId && e.at === raw.approval.approvedAt)) return null
-  if (raw.approval.fingerprint !== envelope(normalized) || raw.fingerprint !== taskRequestFingerprint({
+  if (raw.approval.fingerprint !== envelope(normalized)) return null
+  const hasStoredIdentity = raw.requestId !== undefined || raw.explicitId !== undefined
+  const fingerprintBase = {
     sender: raw.sender, recipient: raw.recipient, capabilityScope, payload,
     correlationId: raw.correlationId, ttlMs: Date.parse(raw.expiresAt) - Date.parse(raw.createdAt),
-    approvalRequired: raw.approvalRequired, id: raw.id, idempotencyKey: raw.idempotencyKey,
-  })) return null
+    approvalRequired: raw.approvalRequired, idempotencyKey: raw.idempotencyKey,
+  }
+  const generatedId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.id)
+  if (hasStoredIdentity) {
+    if (typeof raw.requestId !== 'string' || typeof raw.explicitId !== 'string' ||
+        typeof raw.generatedId !== 'string' || raw.requestId !== raw.explicitId) return null
+    if (raw.id !== raw.allocatedId) return null
+    if (raw.explicitId) {
+      if (raw.id !== raw.explicitId) return null
+    } else if (!raw.idempotencyKey || !generatedId) return null
+    const expected = taskRequestFingerprint({ ...fingerprintBase, id: raw.requestId })
+    if (raw.fingerprint !== expected) return null
+  } else {
+    // Pre-identity records have exactly two historical canonical forms. Accept
+    // only the one whose complete fingerprint matches; never infer a new id.
+    const explicit = taskRequestFingerprint({ ...fingerprintBase, id: raw.id })
+    if (raw.fingerprint !== explicit) {
+      if (!raw.idempotencyKey || !generatedId) return null
+      const generated = taskRequestFingerprint({ ...fingerprintBase, id: '' })
+      if (raw.fingerprint !== generated) return null
+    }
+  }
   let attempts = []
   if (raw.attempts !== undefined) {
     if (!Array.isArray(raw.attempts) || raw.attempts.length > raw.attempt) return null
@@ -352,6 +374,9 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
     }
     const task = {
       id: explicitId || randomUUID(),
+      requestId: explicitId,
+      explicitId,
+      allocatedId: '',
       sender: from,
       recipient,
       capabilityScope,
@@ -387,6 +412,7 @@ export function createTask(data, input = {}, { now = Date.now(), sender = '', ro
       timeline: [],
     }
     if (!task.correlationId) task.correlationId = task.id
+    task.allocatedId = task.id
     task.approval.fingerprint = envelope(task)
     transition(task, 'queued', from, at, approvalRequired ? 'waiting for owner approval; not delivered' : undefined)
     data.tasks.push(task)

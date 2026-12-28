@@ -413,6 +413,12 @@ test('all MCP tools require agent auth and rume_harness requires a bound agent k
   })
   assert.equal(sharedWho.status, 200)
   assert.equal((await sharedWho.json()).result.isError, undefined)
+  // Legitimate shared-key whoami intentionally registers beta via remote MCP.
+  // Snapshot only after that allowed registration; the denied harness action
+  // below must not mutate this post-registration state.
+  const afterWhoami = readFileSync(file, 'utf8')
+  assert.notEqual(afterWhoami, before)
+  assert.equal(JSON.parse(afterWhoami).agents.beta.client, 'remote-mcp')
   const shared = await fetch(r.server.url + '/mcp?agent=beta', {
     method: 'POST',
     headers: {
@@ -430,7 +436,7 @@ test('all MCP tools require agent auth and rume_harness requires a bound agent k
   const payload = await shared.json()
   assert.equal(payload.result.isError, true)
   assert.match(payload.result.content[0].text, /agent key/i)
-  assert.equal(readFileSync(file, 'utf8'), before)
+  assert.equal(readFileSync(file, 'utf8'), afterWhoami)
 })
 
 test('malformed connector records fail closed without losing original data', async t => {

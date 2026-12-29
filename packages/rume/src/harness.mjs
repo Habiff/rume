@@ -11,6 +11,7 @@
 // It proves event delivery to a real connector, not that a model read or ran a
 // task. The receiver must still acknowledge, start and report a result.
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createEventWakeCallbacks, CALLBACK_BOUNDARY_PROOF } from './harness-event-wake.mjs'
 
 export const HARNESS_CONTRACT_VERSION = 1
 export const HARNESS_ONLINE_WINDOW_MS = 30_000
@@ -149,6 +150,8 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
   validateStored(data)
   const sessions = new Map()
   const waiters = new Map()
+  const callbackAcks = new Map()
+  let callbackRegistrations = null
 
   const nowMs = () => now()
   const nowIso = () => new Date(nowMs()).toISOString()
@@ -693,6 +696,24 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
       persist()
       return { taskId, eventId, deliveryId, state: task.state, duplicate: false }
     }
+    const priorCallbackAck = callbackAcks.get(delivery.id)
+    if (priorCallbackAck) {
+      return { ...priorCallbackAck, state: task.state, duplicate: true, changed: false }
+    }
+    if (['acknowledged', 'running'].includes(task.state)) {
+      delivery.state = task.state
+      delivery.acknowledgedAt ||= task.acknowledgedAt || nowIso()
+      persist()
+      const response = {
+        taskId, eventId, deliveryId,
+        state: task.state,
+        changed: false,
+        duplicate: true,
+        acknowledgedAt: task.acknowledgedAt,
+      }
+      callbackAcks.set(delivery.id, response)
+      return response
+    }
     const taken = await taskRequest(store, keys, grants, 'agent', connector.agent, { action: 'take' }, {})
     const current = taken.tasks.find(item => item.id === taskId)
     if (!current) throw harnessError('Task is no longer deliverable.', 409, 'invalid-task-transition')
@@ -705,13 +726,17 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
       if (result.task.state === 'completed') delivery.completedAt ||= result.task.completedAt
       persist()
     }
-    return {
+    const response = {
       taskId, eventId, deliveryId,
       state: result.task.state,
       changed: !!result.changed,
       duplicate: !result.changed,
       acknowledgedAt: result.task.acknowledgedAt,
     }
+    if (['acknowledged', 'running', 'completed'].includes(result.task.state)) {
+      callbackAcks.set(delivery.id, response)
+    }
+    return response
   }
 
   async function start({ sessionId, actor, eventId, deliveryId, taskId, attemptId, correlationId } = {}) {
@@ -801,10 +826,80 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
     }
   }
 
+  function callbackSession({ connectorId, agent, sessionId } = {}) {
+    const actor = String(agent || '').trim().toLowerCase()
+    if (!actor) throw harnessError('Callback agent is required.', 403, 'agent-required')
+    const { session, connector } = requireSession(sessionId, actor)
+    if (connector.id !== String(connectorId || '')) {
+      throw harnessError('Callback connector does not match the authenticated session.', 403, 'connector-mismatch')
+    }
+    if (connector.agent !== actor) {
+      throw harnessError('Callback recipient does not match the authenticated session.', 403, 'recipient-mismatch')
+    }
+    if (session.reportingOnly) {
+      throw harnessError('Connector is paused or revoked.', 403, 'connector-paused')
+    }
+    return { sessionId: session.id, connector }
+  }
+
+  function deliveryForCallback({ sessionId, connectorId, agent, deliveryId } = {}) {
+    const { session, connector } = callbackSession({ connectorId, agent, sessionId })
+    const delivery = deliveryById(String(deliveryId || ''))
+    if (!delivery || delivery.connectorId !== connector.id || delivery.agent !== connector.agent) {
+      throw harnessError('Delivery not found for this connector.', 404, 'delivery-not-found')
+    }
+    const { event, task } = eventForDelivery(delivery)
+    if (!event || !task) throw harnessError('Delivery event is missing.', 404, 'delivery-not-found')
+    if (event.connectorId !== connector.id || event.agent !== connector.agent ||
+        event.attemptId !== delivery.attemptId || event.correlationId !== delivery.correlationId ||
+        task.recipient !== connector.agent || task.attemptId !== delivery.attemptId ||
+        task.correlationId !== delivery.correlationId) {
+      throw harnessError('Delivery target or correlation does not match this connector.', 403, 'delivery-mismatch')
+    }
+    if (!task.capabilityScope.every(scope => connector.capabilities.includes(scope))) {
+      throw harnessError('Connector capability was narrowed.', 403, 'capability-forbidden')
+    }
+    if (!task.expiresAt || nowMs() >= Date.parse(task.expiresAt)) {
+      throw harnessError('Task expired before callback delivery.', 409, 'task-expired')
+    }
+    if (TERMINAL_DELIVERIES.has(delivery.state) || ['completed', 'failed', 'cancelled', 'expired'].includes(task.state)) {
+      throw harnessError('Delivery is terminal.', 409, 'invalid-task-transition')
+    }
+    return {
+      id: delivery.id,
+      deliveryId: delivery.id,
+      eventId: event.id,
+      taskId: task.id,
+      connectorId: connector.id,
+      agent: connector.agent,
+      attemptId: delivery.attemptId,
+      correlationId: delivery.correlationId,
+      capabilityScope: [...event.capabilityScope],
+      payload: clone(event.payload),
+      expiresAt: event.expiresAt,
+      state: delivery.state,
+    }
+  }
+
+  function createCallbacks() {
+    if (!callbackRegistrations) {
+      callbackRegistrations = createEventWakeCallbacks({
+        harness: { callbackSession, deliveryForCallback, ack },
+        store,
+      })
+    }
+    return callbackRegistrations
+  }
+
+  function eventWake(input = {}) {
+    return createCallbacks().wake(input)
+  }
+
   function publicState() {
     const at = nowMs()
     return {
       version: HARNESS_CONTRACT_VERSION,
+      eventWake: CALLBACK_BOUNDARY_PROOF,
       connectors: data.harnessConnectors.map(connector => publicConnector(connector, at)),
       recentEvents: data.harnessEvents.slice(-100).map(event => ({ ...event })),
       recentDeliveries: data.harnessDeliveries.slice(-100).map(delivery => ({ ...delivery })),
@@ -815,6 +910,9 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
     for (const set of waiters.values()) for (const wake of set) wake()
     waiters.clear()
     sessions.clear()
+    callbackAcks.clear()
+    callbackRegistrations?.close()
+    callbackRegistrations = null
   }
 
   return {
@@ -837,9 +935,14 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
     sweep,
     isTaskWakeable,
     isTaskWakeableFor,
+    callbackSession,
+    deliveryForCallback,
+    createEventWakeCallbacks: createCallbacks,
+    eventWake,
     publicState,
     close,
   }
 }
 
+export { CALLBACK_BOUNDARY_PROOF, createEventWakeCallbacks }
 export const __test = { secretProof, isConnectorLive, normalizeCapabilities }

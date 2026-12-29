@@ -49,8 +49,8 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
   }
   const adapters = new Map()
 
-  function keyFor(connectorId, agent) {
-    return `${String(connectorId || '')}\n${String(agent || '').trim().toLowerCase()}`
+  function keyFor(connectorId, agent, sessionId) {
+    return `${String(connectorId || '')}\n${String(agent || '').trim().toLowerCase()}\n${String(sessionId || '')}`
   }
 
   function register(input = {}) {
@@ -79,7 +79,7 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       deliveryLookup,
     })
     const callbackId = randomUUID()
-    adapters.set(keyFor(connector.id, connector.agent), { callbackId, adapter })
+    adapters.set(keyFor(connector.id, connector.agent, session.sessionId), { callbackId, adapter })
     return {
       callbackId,
       connectorId: connector.id,
@@ -91,7 +91,7 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
   }
 
   function adapterFor(session) {
-    const entry = adapters.get(keyFor(session.connector.id, session.connector.agent))
+    const entry = adapters.get(keyFor(session.connector.id, session.connector.agent, session.sessionId))
     if (!entry) throw callbackError('No callback adapter is registered for this connector.', 'callback-not-registered', 404)
     return entry
   }
@@ -123,7 +123,7 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
 
   function remove(input = {}) {
     const session = harness.callbackSession(input)
-    return adapters.delete(keyFor(session.connector.id, session.connector.agent))
+    return adapters.delete(keyFor(session.connector.id, session.connector.agent, session.sessionId))
   }
 
   function list() {

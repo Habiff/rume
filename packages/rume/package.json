@@ -18,7 +18,7 @@
     "COMMERCIAL.md"
   ],
   "scripts": {
-    "test": "node --import ../../scripts/test-env.mjs --test test/server.test.mjs test/bridge.test.mjs test/reach.test.mjs test/update.test.mjs test/delivery.test.mjs test/tasks.test.mjs test/dependable-wake.test.mjs test/harness-contract.test.mjs test/harness-event-wake.test.mjs"
+    "test": "node --import ../../scripts/test-env.mjs --test test/server.test.mjs test/bridge.test.mjs test/reach.test.mjs test/update.test.mjs test/delivery.test.mjs test/tasks.test.mjs test/dependable-wake.test.mjs test/harness-contract.test.mjs test/harness-event-wake.test.mjs test/harness-event-wake-session.test.mjs"
   },
   "engines": {
     "node": ">=22.20.0"

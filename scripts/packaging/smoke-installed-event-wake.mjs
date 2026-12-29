@@ -25,9 +25,13 @@ for (const file of [
 }
 
 const here = dirname(fileURLToPath(import.meta.url))
-const sourceTest = resolve(here, '../../packages/rume/test/harness-event-wake.test.mjs')
-const source = readFileSync(sourceTest, 'utf8')
+const scenarioRoot = process.env.RUME_EVENT_WAKE_SCENARIO
+  || resolve(here, '../../packages/rume/test/harness-event-wake.test.mjs')
+const source = readFileSync(scenarioRoot, 'utf8')
 const sourceSha256 = createHash('sha256').update(source).digest('hex')
+if (process.env.RUME_EXPECTED_EVENT_WAKE_TEST_SHA256) {
+  assert.equal(sourceSha256, process.env.RUME_EXPECTED_EVENT_WAKE_TEST_SHA256)
+}
 const relativeImport = "from '../src/"
 assert.ok(source.includes(relativeImport), 'Expected source test imports were not found')
 const installedImport = `from '${pathToFileURL(join(packageRoot, 'src')).href}/`
@@ -52,8 +56,8 @@ console.log(JSON.stringify({
   ok: true,
   installedPackage: packageRoot,
   version: pkg.version,
-  sourceTest: 'packages/rume/test/harness-event-wake.test.mjs',
-  sourceTestSha256: sourceSha256,
+  scenario: scenarioRoot,
+  scenarioSha256: sourceSha256,
   suite: 'harness-event-wake',
   status: 'passed',
 }))

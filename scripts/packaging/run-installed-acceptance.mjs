@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { packNpmPackage } from './common.mjs'
 
 const expectedCommit = process.env.RUME_EXPECTED_COMMIT || ''
@@ -87,10 +88,16 @@ try {
       RUME_TEST_NPM_PREFIX: prefix,
       RUME_TEST_UPDATE_PLAN: '1',
       RUME_TEST_VERSION: expectedVersion,
+      RUME_TEST_UPDATE_MODULE: pathToFileURL(join(installedPackage, 'src', 'update.mjs')).href,
     },
   })
   run('node', ['scripts/packaging/smoke-installed-event-wake.mjs'], {
-    env: { ...process.env, RUME_INSTALLED_PACKAGE: installedPackage },
+    env: {
+      ...process.env,
+      RUME_INSTALLED_PACKAGE: installedPackage,
+      RUME_EVENT_WAKE_SCENARIO: resolve('packages/rume/test/harness-event-wake.test.mjs'),
+      RUME_EXPECTED_EVENT_WAKE_TEST_SHA256: process.env.RUME_EXPECTED_EVENT_WAKE_TEST_SHA256 || '',
+    },
   })
 
   const verified = JSON.parse(readFileSync(join(home, 'installed-npm-verified.json'), 'utf8'))

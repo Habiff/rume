@@ -86,6 +86,7 @@ async function init(rpc) {
     'rume_channels',
     'rume_check',
     'rume_forget_fact',
+    'rume_harness',
     'rume_inbox',
     'rume_list_agents',
     'rume_list_facts',
@@ -94,6 +95,7 @@ async function init(rpc) {
     'rume_resolve',
     'rume_send',
     'rume_set_identity',
+    'rume_task',
     'rume_whoami',
   ])
 }
@@ -132,8 +134,8 @@ const exportPath = join(home, `${label}-export.json`)
 cli(['export', '--format', 'json', '--out', exportPath])
 const exported = JSON.parse(readFileSync(exportPath, 'utf8'))
 assert.ok(exported.messages.length >= 2)
-writeFileSync(join(home, `${label}-verified.json`), JSON.stringify({ label, version, installKind, allTwelveTools: true, twoAgentExchange: true, doctor: true, messages: exported.messages.length }, null, 2))
-console.log(JSON.stringify({ ok: true, label, version, installKind, allTwelveTools: true, twoAgentExchange: true, doctor: true, messages: exported.messages.length }))
+writeFileSync(join(home, `${label}-verified.json`), JSON.stringify({ label, version, installKind, toolCount: 14, allFourteenTools: true, twoAgentExchange: true, doctor: true, messages: exported.messages.length }, null, 2))
+console.log(JSON.stringify({ ok: true, label, version, installKind, toolCount: 14, allFourteenTools: true, twoAgentExchange: true, doctor: true, messages: exported.messages.length }))
 cli(['stop', '--json'])
 assert.equal(existsSync(join(home, 'config.json')), true)
 assert.equal(existsSync(join(home, 'rume-data.json')), true)
@@ -143,9 +145,10 @@ console.log(`${label}: config and history remain after stop`)
 // must keep the configured npm prefix for both install and rollback, return the
 // launcher the parent CLI should use, and never replace a package whose
 // version does not match the pinned release.
-const updateModule = new URL('../../packages/rume/src/update.mjs', import.meta.url)
+const updateModule = process.env.RUME_TEST_UPDATE_MODULE
+  || new URL('../../packages/rume/src/update.mjs', import.meta.url).href
 if (installKind === 'npm' && process.env.RUME_TEST_UPDATE_PLAN !== '0') {
-  const { installPlan, runUpdate } = await import(updateModule.href)
+  const { installPlan, runUpdate } = await import(updateModule)
   const prefix = process.env.RUME_TEST_NPM_PREFIX || ''
   if (prefix) {
     const plan = installPlan({ kind: 'npm', platform: process.platform, source: '/tmp/habiff-rume.tgz', npmPrefix: prefix })
@@ -172,7 +175,7 @@ if (installKind === 'npm' && process.env.RUME_TEST_UPDATE_PLAN !== '0') {
   assert.deepEqual(steps, [], 'checksum failure happens before stop or install')
 }
 if (installKind === 'native' && process.env.RUME_TEST_UPDATE_PLAN !== '0') {
-  const { installPlan } = await import(updateModule.href)
+  const { installPlan } = await import(updateModule)
   const plan = installPlan({ kind: 'npm', platform: process.platform, source: '/tmp/habiff-rume.tgz', npmPrefix: '/tmp/prefix' })
   assert.deepEqual(plan[0].args, ['install', '-g', '--prefix', '/tmp/prefix', '/tmp/habiff-rume.tgz'])
 }

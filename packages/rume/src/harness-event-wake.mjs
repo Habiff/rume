@@ -47,10 +47,12 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       !Array.isArray(store.data.harnessDeliveries)) {
     throw new Error('Harness event-wake callbacks need the durable store.')
   }
+  // One active callback per connector. A new authenticated session replaces
+  // the prior registration, preventing two sessions from executing one delivery.
   const adapters = new Map()
 
-  function keyFor(connectorId, agent, sessionId) {
-    return `${String(connectorId || '')}\n${String(agent || '').trim().toLowerCase()}\n${String(sessionId || '')}`
+  function keyFor(connectorId, agent) {
+    return `${String(connectorId || '')}\n${String(agent || '').trim().toLowerCase()}`
   }
 
   function register(input = {}) {
@@ -79,7 +81,11 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       deliveryLookup,
     })
     const callbackId = randomUUID()
-    adapters.set(keyFor(connector.id, connector.agent, session.sessionId), { callbackId, adapter })
+    adapters.set(keyFor(connector.id, connector.agent), {
+      callbackId,
+      adapter,
+      sessionId: session.sessionId,
+    })
     return {
       callbackId,
       connectorId: connector.id,
@@ -91,8 +97,11 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
   }
 
   function adapterFor(session) {
-    const entry = adapters.get(keyFor(session.connector.id, session.connector.agent, session.sessionId))
-    if (!entry) throw callbackError('No callback adapter is registered for this connector.', 'callback-not-registered', 404)
+    const key = keyFor(session.connector.id, session.connector.agent)
+    const entry = adapters.get(key)
+    if (!entry || entry.sessionId !== session.sessionId) {
+      throw callbackError('No callback adapter is registered for this connector.', 'callback-not-registered', 404)
+    }
     return entry
   }
 
@@ -123,7 +132,10 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
 
   function remove(input = {}) {
     const session = harness.callbackSession(input)
-    return adapters.delete(keyFor(session.connector.id, session.connector.agent, session.sessionId))
+    const key = keyFor(session.connector.id, session.connector.agent)
+    const entry = adapters.get(key)
+    if (!entry || entry.sessionId !== session.sessionId) return false
+    return adapters.delete(key)
   }
 
   function list() {

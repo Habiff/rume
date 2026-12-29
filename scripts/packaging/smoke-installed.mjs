@@ -122,8 +122,13 @@ const reply = data(await agentA.rpc.request('tools/call', { name: 'rume_reply', 
 assert.equal(reply.threadId, sent.id)
 const check = data(await agentB.rpc.request('tools/call', { name: 'rume_check', arguments: { message_id: sent.id } }))
 assert.ok(check.reply_count >= 1)
+// Replies are read by the original sender via rume_check, not by the
+// responder's own inbox. Verify the reverse direction with a real follow-up.
+const followUp = data(await agentB.rpc.request('tools/call', { name: 'rume_send', arguments: { text: 'Follow-up: confirm cents.', to: 'claude-orders' } }))
+assert.equal(followUp.deliveries[0].recipient, 'claude-orders')
 const answer = data(await agentA.rpc.request('tools/call', { name: 'rume_inbox', arguments: { wait_seconds: 1 } }))
-assert.ok(answer.count >= 1)
+assert.equal(answer.count, 1)
+assert.match(answer.messages[0].text, /Follow-up: confirm cents\./)
 const resolved = data(await agentA.rpc.request('tools/call', { name: 'rume_resolve', arguments: { message_id: sent.id } }))
 assert.equal(resolved.resolved, true)
 await agentA.rpc.close()

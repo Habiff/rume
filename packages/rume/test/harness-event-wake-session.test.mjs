@@ -1,6 +1,6 @@
-// Cross-session callback ownership regression: session B must not invoke or
-// remove session A's callback on the same connector, and replay after restart
-// must not invoke a fresh callback.
+// Cross-session callback ownership regression: only the newest registered
+// session on a connector can invoke or remove the callback, and replay after
+// restart must not invoke a fresh callback.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -83,6 +83,16 @@ async function reconnect(r, enrolled) {
   return { ...enrolled, session }
 }
 
+function wakeInput(enrolled, deliveryId, callbackId) {
+  return {
+    connectorId: enrolled.connector.id,
+    agent: enrolled.connector.agent,
+    sessionId: enrolled.session.sessionId,
+    deliveryId,
+    callbackId,
+  }
+}
+
 test('callback registry is bound to the registering connector session', async t => {
   const r = await fixture(t)
   const enrolled = await enroll(r)
@@ -113,13 +123,7 @@ test('callback registry is bound to the registering connector session', async t 
   assert.ok(delivery)
 
   await assert.rejects(
-    callbacks.wake({
-      connectorId: other.connector.id,
-      agent: other.connector.agent,
-      sessionId: other.session.sessionId,
-      deliveryId: delivery.id,
-      callbackId: registration.callbackId,
-    }),
+    callbacks.wake(wakeInput(other, delivery.id, registration.callbackId)),
     { code: 'callback-not-registered' },
   )
   assert.equal(calls, 0)
@@ -128,20 +132,13 @@ test('callback registry is bound to the registering connector session', async t 
     delivery.state,
   )
 
-  // Another session cannot remove the owning session's callback.
   assert.equal(callbacks.remove({
     connectorId: other.connector.id,
     agent: other.connector.agent,
     sessionId: other.session.sessionId,
   }), false)
 
-  const receipt = await callbacks.wake({
-    connectorId: enrolled.connector.id,
-    agent: enrolled.connector.agent,
-    sessionId: enrolled.session.sessionId,
-    deliveryId: delivery.id,
-    callbackId: registration.callbackId,
-  })
+  const receipt = await callbacks.wake(wakeInput(enrolled, delivery.id, registration.callbackId))
   assert.equal(calls, 1)
   assert.equal(receipt.acknowledged, true)
   assert.equal(receipt.duplicate, false)
@@ -150,7 +147,6 @@ test('callback registry is bound to the registering connector session', async t 
     'acknowledged',
   )
 
-  // A fresh callback after restart must not execute for an acknowledged delivery.
   await r.restart()
   const rebound = await reconnect(r, enrolled)
   let replayCalls = 0
@@ -164,15 +160,74 @@ test('callback registry is bound to the registering connector session', async t 
       return { accepted: true }
     },
   })
-  const replay = await replayCallbacks.wake({
-    connectorId: rebound.connector.id,
-    agent: rebound.connector.agent,
-    sessionId: rebound.session.sessionId,
-    deliveryId: delivery.id,
-    callbackId: replayRegistration.callbackId,
-  })
+  const replay = await replayCallbacks.wake(wakeInput(rebound, delivery.id, replayRegistration.callbackId))
   assert.equal(replayCalls, 0)
   assert.equal(replay.acknowledged, true)
   assert.equal(replay.duplicate, true)
   assert.equal(replay.state, 'acknowledged')
+})
+
+test('newest session replaces the connector callback and two sessions cannot both execute', async t => {
+  const r = await fixture(t)
+  const first = await enroll(r)
+  const second = await reconnect(r, first)
+  assert.notEqual(second.session.sessionId, first.session.sessionId)
+
+  let firstCalls = 0
+  let secondCalls = 0
+  const callbacks = r.server.harness.createEventWakeCallbacks()
+  const firstRegistration = callbacks.register({
+    connectorId: first.connector.id,
+    agent: first.connector.agent,
+    sessionId: first.session.sessionId,
+    onEvent: async () => {
+      firstCalls += 1
+      return { accepted: true }
+    },
+  })
+  const secondRegistration = callbacks.register({
+    connectorId: second.connector.id,
+    agent: second.connector.agent,
+    sessionId: second.session.sessionId,
+    onEvent: async () => {
+      secondCalls += 1
+      return { accepted: true }
+    },
+  })
+  assert.equal(callbacks.list().length, 1)
+
+  r.advance(1000)
+  await r.task('alpha', {
+    action: 'create',
+    id: 'callback-two-session-ownership',
+    to: 'beta',
+    capabilityScope: ['receipt.sum'],
+    payload: { cents: [789, 11] },
+  })
+  const delivery = r.disk().harnessDeliveries.find(item => item.taskId === 'callback-two-session-ownership')
+  assert.ok(delivery)
+
+  // The replaced session cannot wake or remove the active registration.
+  await assert.rejects(
+    callbacks.wake(wakeInput(first, delivery.id, firstRegistration.callbackId)),
+    { code: 'callback-not-registered' },
+  )
+  assert.equal(callbacks.remove({
+    connectorId: first.connector.id,
+    agent: first.connector.agent,
+    sessionId: first.session.sessionId,
+  }), false)
+
+  const [firstWake, secondWake] = await Promise.allSettled([
+    callbacks.wake(wakeInput(first, delivery.id, firstRegistration.callbackId)),
+    callbacks.wake(wakeInput(second, delivery.id, secondRegistration.callbackId)),
+  ])
+  assert.equal(firstWake.status, 'rejected')
+  assert.equal(firstWake.reason.code, 'callback-not-registered')
+  assert.equal(secondWake.status, 'fulfilled')
+  assert.equal(secondWake.value.acknowledged, true)
+  assert.equal(secondWake.value.duplicate, false)
+  assert.equal(firstCalls, 0)
+  assert.equal(secondCalls, 1)
+  assert.equal(callbacks.list().length, 1)
 })

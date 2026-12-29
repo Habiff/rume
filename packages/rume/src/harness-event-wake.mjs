@@ -50,9 +50,17 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
   // One active callback per connector. A new authenticated session replaces
   // the prior registration, preventing two sessions from executing one delivery.
   const adapters = new Map()
+  // Execution is serialized per connector delivery across registration
+  // generations. Without this, an old callback already in flight and a wake on
+  // the replacement adapter would both execute the same delivery.
+  const executions = new Map()
 
   function keyFor(connectorId, agent) {
     return `${String(connectorId || '')}\n${String(agent || '').trim().toLowerCase()}`
+  }
+
+  function executionKeyFor(connectorId, agent, deliveryId) {
+    return `${keyFor(connectorId, agent)}\n${String(deliveryId || '')}`
   }
 
   function register(input = {}) {
@@ -121,13 +129,34 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       agent: session.connector.agent,
       deliveryId,
     })
-    return entry.adapter.wake(delivery, {
-      ack: proof => harness.ack({
-        ...proof,
+    const executionKey = executionKeyFor(session.connector.id, session.connector.agent, deliveryId)
+    const task = (async () => {
+      const previous = executions.get(executionKey)
+      if (previous) {
+        try { await previous } catch { /* The replacement may retry unacknowledged work. */ }
+      }
+      // Re-read after waiting for an earlier registration. If its callback
+      // already acknowledged the delivery, this adapter must not call onEvent.
+      const current = harness.deliveryForCallback({
         sessionId: session.sessionId,
-        actor: session.connector.agent,
-      }),
-    })
+        connectorId: session.connector.id,
+        agent: session.connector.agent,
+        deliveryId,
+      })
+      return entry.adapter.wake(current, {
+        ack: proof => harness.ack({
+          ...proof,
+          sessionId: session.sessionId,
+          actor: session.connector.agent,
+        }),
+      })
+    })()
+    executions.set(executionKey, task)
+    try {
+      return await task
+    } finally {
+      if (executions.get(executionKey) === task) executions.delete(executionKey)
+    }
   }
 
   function remove(input = {}) {
@@ -151,6 +180,7 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
 
   function close() {
     adapters.clear()
+    executions.clear()
   }
 
   return { register, wake, remove, list, close }

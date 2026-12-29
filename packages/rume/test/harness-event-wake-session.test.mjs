@@ -231,3 +231,62 @@ test('newest session replaces the connector callback and two sessions cannot bot
   assert.equal(secondCalls, 1)
   assert.equal(callbacks.list().length, 1)
 })
+
+test('in-flight old-session callback is serialized across replacement', async t => {
+  const r = await fixture(t)
+  const first = await enroll(r)
+  const second = await reconnect(r, first)
+  assert.notEqual(second.session.sessionId, first.session.sessionId)
+
+  let firstCalls = 0
+  let secondCalls = 0
+  let releaseFirst
+  let markEntered
+  const entered = new Promise(resolve => { markEntered = resolve })
+  const release = new Promise(resolve => { releaseFirst = resolve })
+  const callbacks = r.server.harness.createEventWakeCallbacks()
+  const firstRegistration = callbacks.register({
+    connectorId: first.connector.id,
+    agent: first.connector.agent,
+    sessionId: first.session.sessionId,
+    onEvent: async () => {
+      firstCalls += 1
+      markEntered()
+      await release
+      return { accepted: true }
+    },
+  })
+  r.advance(1000)
+  await r.task('alpha', {
+    action: 'create',
+    id: 'callback-inflight-replacement',
+    to: 'beta',
+    capabilityScope: ['receipt.sum'],
+    payload: { cents: [789, 11] },
+  })
+  const delivery = r.disk().harnessDeliveries.find(
+    item => item.taskId === 'callback-inflight-replacement',
+  )
+  assert.ok(delivery)
+
+  const firstWake = callbacks.wake(wakeInput(first, delivery.id, firstRegistration.callbackId))
+  await entered
+  const secondRegistration = callbacks.register({
+    connectorId: second.connector.id,
+    agent: second.connector.agent,
+    sessionId: second.session.sessionId,
+    onEvent: async () => {
+      secondCalls += 1
+      return { accepted: true }
+    },
+  })
+  const secondWake = callbacks.wake(wakeInput(second, delivery.id, secondRegistration.callbackId))
+  releaseFirst()
+
+  const [firstReceipt, secondReceipt] = await Promise.all([firstWake, secondWake])
+  assert.equal(firstCalls, 1)
+  assert.equal(secondCalls, 0)
+  assert.equal(firstReceipt.acknowledged, true)
+  assert.equal(secondReceipt.acknowledged, true)
+  assert.equal(callbacks.list().length, 1)
+})

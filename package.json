@@ -17,7 +17,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "rume": "node packages/rume/bin/habiff-rume.mjs",
-    "test": "node --import ./scripts/test-env.mjs --test packages/rume/test/server.test.mjs packages/rume/test/bridge.test.mjs packages/rume/test/reach.test.mjs packages/rume/test/update.test.mjs packages/rume/test/delivery.test.mjs packages/rume/test/tasks.test.mjs packages/rume/test/dependable-wake.test.mjs packages/rume/test/harness-contract.test.mjs packages/rume/test/harness-event-wake.test.mjs"
+    "test": "node --import ./scripts/test-env.mjs --test packages/rume/test/server.test.mjs packages/rume/test/bridge.test.mjs packages/rume/test/reach.test.mjs packages/rume/test/update.test.mjs packages/rume/test/delivery.test.mjs packages/rume/test/tasks.test.mjs packages/rume/test/dependable-wake.test.mjs packages/rume/test/harness-contract.test.mjs packages/rume/test/harness-event-wake.test.mjs packages/rume/test/harness-event-wake-session.test.mjs"
   },
   "dependencies": {
     "hono": "^4.13.0",

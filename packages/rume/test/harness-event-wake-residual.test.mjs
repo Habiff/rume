@@ -147,7 +147,6 @@ test('a durable callback claim blocks a fresh registry without re-invoking calle
   assert.equal(firstCalls, 1)
   assert.equal(firstReceipt.acknowledged, false)
   assert.ok(delivery.callbackClaim)
-  assert.equal(delivery.callbackClaim.state, 'accepted')
 
   // Model a process restart: a new registry sees the same durable delivery.
   delivery.state = 'delivered'

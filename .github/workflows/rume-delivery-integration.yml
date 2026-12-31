@@ -1,0 +1,68 @@
+name: Integrate Rume consumer delivery status
+on:
+  push:
+    branches:
+      - fix/rume-consumer-delivery-resume-20261231
+    paths:
+      - '.github/workflows/rume-delivery-integration.yml'
+permissions:
+  contents: write
+jobs:
+  integrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/rume-consumer-delivery-resume-20261231
+      - name: Integrate classic helper into renderReceipt
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('packages/rume/public/app.js')
+          text = path.read_text()
+          old = '''function renderReceipt(delivery) {
+            const st = delivery.state || 'queued'
+            const parts = []
+            if (delivery.createdAt) parts.push(`Queued ${fmtFull(delivery.createdAt)}`)
+            if (delivery.deliveredAt) parts.push(`Delivered ${fmtFull(delivery.deliveredAt)}`)
+            if (delivery.reason) parts.push(`Reason: ${delivery.reason}`)
+            return el(
+              'span',
+              { class: `receipt state-${st}`, title: parts.join(' · ') || st },
+              el('span', { class: `dot ${st}` }),
+              `@${delivery.recipient} ${st}${delivery.reason ? ` · ${delivery.reason}` : ''}`,
+            )
+          }'''
+          new = '''function renderReceipt(delivery) {
+            const st = delivery.state || 'queued'
+            const label = typeof deliveryStatusForOwner === 'function'
+              ? deliveryStatusForOwner(delivery)
+              : { state: st, delivered: st === 'delivered' }
+            const parts = []
+            if (delivery.createdAt) parts.push(`Queued ${fmtFull(delivery.createdAt)}`)
+            if (delivery.deliveredAt) parts.push(`Delivered ${fmtFull(delivery.deliveredAt)}`)
+            if (delivery.reason) parts.push(`Reason: ${delivery.reason}`)
+            return el(
+              'span',
+              { class: `receipt state-${st}`, title: parts.join(' · ') || label.state },
+              el('span', { class: `dot ${st}` }),
+              `@${delivery.recipient} ${label.state}`,
+            )
+          }'''
+          assert text.count(old) == 1, 'renderReceipt did not match exactly'
+          path.write_text(text.replace(old, new))
+          index = Path('packages/rume/public/index.html')
+          html = index.read_text()
+          old_script = '    <script src="/app.js" defer></script>'
+          new_script = '    <script src="/delivery-status.js" defer></script>\n    <script src="/app.js" defer></script>'
+          assert html.count(old_script) == 1, 'app.js script tag did not match exactly'
+          index.write_text(html.replace(old_script, new_script))
+          Path('.github/workflows/rume-delivery-integration.yml').unlink()
+          PY
+      - name: Commit exact integration
+        run: |
+          git config user.name "Rume Agent"
+          git config user.email "rume@bots.habiff.si"
+          git add packages/rume/public/app.js packages/rume/public/index.html .github/workflows/rume-delivery-integration.yml
+          git commit -m "Integrate consumer delivery status into classic owner room"
+          git push origin HEAD:fix/rume-consumer-delivery-resume-20261231

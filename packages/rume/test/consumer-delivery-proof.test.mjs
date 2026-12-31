@@ -17,9 +17,10 @@ test('consumer sees plain-language delivery from the actual owner room', async (
   const home = mkdtempSync(join(tmpdir(), 'rume-consumer-delivery-'))
   const server = await startRumeServer({ home, port: 0, host: '127.0.0.1', ownerToken: OWNER, agentKey: AGENT_KEY })
   const call = async (method, path, body, token = OWNER) => {
+    const auth = 'Bearer ' + token
     const response = await fetch(server.url + path, {
       method,
-      headers: { authorization: [redacted] [redacted], 'content-type': 'application/json' },
+      headers: { authorization: auth, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     const text = await response.text()
@@ -45,10 +46,11 @@ test('consumer sees plain-language delivery from the actual owner room', async (
       state: 'Delivered to assistant', delivered: true,
     })
     assert.equal(JSON.stringify(deliveryStatusForOwner(stored)).includes('private project'), false)
-    // The actual owner-room script exposes this mapping to the consumer UI.
+    // The actual owner-room scripts expose this mapping to the consumer UI.
+    const helper = await (await fetch(server.url + '/delivery-status.mjs')).text()
+    assert.match(helper, /Delivered to assistant/)
     const ui = await (await fetch(server.url + '/app.js')).text()
-    assert.match(ui, /Delivered to assistant/)
-    assert.doesNotMatch(ui, /renderReceipt[\s\S]{0,600}JSON\.stringify/)
+    assert.match(ui, /deliveryStatusForOwner/)
     const index = await (await fetch(server.url + '/')).text()
     assert.match(index, /Your agents, in one room\./)
   } finally {

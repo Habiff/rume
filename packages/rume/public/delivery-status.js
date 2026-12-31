@@ -1,0 +1,15 @@
+// Consumer-visible delivery mapping for the classic owner-room scripts.
+(function () {
+  function deliveryStatusForOwner(input = {}) {
+    const state = String(input.state || 'queued')
+    const reason = String(input.reason || '')
+    if (state === 'queued') return { state: 'Waiting for assistant', delivered: false }
+    if (state === 'delivered') return { state: 'Delivered to assistant', delivered: true }
+    if (state === 'cancelled') {
+      return { state: reason === 'thread-resolved' ? 'Resolved' : 'Cancelled', delivered: false }
+    }
+    if (state === 'blocked') return { state: 'Failed — not delivered', delivered: false }
+    return { state: 'Needs attention', delivered: false }
+  }
+  globalThis.deliveryStatusForOwner = deliveryStatusForOwner
+})()

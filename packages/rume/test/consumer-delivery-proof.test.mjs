@@ -51,8 +51,9 @@ test('consumer sees plain-language delivery from the actual owner room', async (
     const ui = await (await fetch(server.url + '/app.js')).text()
     assert.match(ui, /deliveryStatusForOwner\(delivery\)/)
     assert.match(ui, /label\.state/)
+    assert.doesNotMatch(ui.match(/function renderReceipt\(delivery\) \{[\s\S]*?\n\}/)?.[0] || '', /delivery\.reason/)
     const index = await (await fetch(server.url + '/')).text()
-    assert.match(index, /<script src="\/delivery-status\.js"><\/script>[\s\S]*<script src="\/app\.js"><\/script>/)
+    assert.match(index, /<script src="\/delivery-status\.js" defer><\/script>[\s\S]*<script src="\/app\.js" defer><\/script>/)
   } finally {
     await server.close()
     rmSync(home, { recursive: true, force: true })

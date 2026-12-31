@@ -938,15 +938,15 @@ function renderMentionText(text) {
 
 function renderReceipt(delivery) {
   const st = delivery.state || 'queued'
-  const parts = []
+  const label = deliveryStatusForOwner(delivery)
+  const parts = [label.state]
   if (delivery.createdAt) parts.push(`Queued ${fmtFull(delivery.createdAt)}`)
   if (delivery.deliveredAt) parts.push(`Delivered ${fmtFull(delivery.deliveredAt)}`)
-  if (delivery.reason) parts.push(`Reason: ${delivery.reason}`)
   return el(
     'span',
-    { class: `receipt state-${st}`, title: parts.join(' · ') || st },
+    { class: `receipt state-${st}`, title: parts.join(' · ') },
     el('span', { class: `dot ${st}` }),
-    `@${delivery.recipient} ${st}${delivery.reason ? ` · ${delivery.reason}` : ''}`,
+    `@${delivery.recipient} ${label.state}`,
   )
 }
 

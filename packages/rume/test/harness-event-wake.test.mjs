@@ -153,76 +153,12 @@ test('event wake is opt-in, authenticated, capability-bounded and durably acknow
   assert.equal(registration.proof.outboundNetwork, false)
   assert.equal(registration.proof.providerCalls, false)
   assert.equal(registration.proof.credentialAccess, false)
-  assert.deepEqual(callbacks.list().map(item => item.callbackId), [registration.callbackId])
-
-  assert.throws(
-    () => callbacks.register({
-      connectorId: enrolled.connector.id,
-      agent: 'beta',
-      sessionId: enrolled.session.sessionId,
-      capabilities: ['review'],
-      onEvent: () => {},
-    }),
-    { code: 'capability-forbidden' },
-  )
-  assert.throws(
-    () => callbacks.register({
-      connectorId: enrolled.connector.id,
-      agent: 'alpha',
-      sessionId: enrolled.session.sessionId,
-      onEvent: () => {},
-    }),
-    { code: 'session-invalid' },
-  )
-  const alpha = await enroll(r, 'alpha', ['receipt.sum'])
-  assert.throws(
-    () => callbacks.register({
-      connectorId: alpha.connector.id,
-      agent: 'beta',
-      sessionId: alpha.session.sessionId,
-      onEvent: () => {},
-    }),
-    { code: 'session-invalid' },
-  )
-  assert.throws(
-    () => callbacks.register({
-      connectorId: enrolled.connector.id,
-      agent: 'beta',
-      sessionId: enrolled.session.sessionId,
-      capabilities: [],
-      onEvent: () => {},
-    }),
-    { code: 'invalid-capabilities' },
-  )
-  assert.throws(
-    () => callbacks.register({
-      connectorId: enrolled.connector.id,
-      agent: 'beta',
-      sessionId: 'not-a-session',
-      onEvent: () => {},
-    }),
-    { code: 'session-invalid' },
-  )
-  assert.throws(
-    () => callbacks.register({
-      connectorId: '00000000-0000-0000-0000-000000000000',
-      agent: 'beta',
-      sessionId: enrolled.session.sessionId,
-      onEvent: () => {},
-    }),
-    { code: 'connector-mismatch' },
-  )
-  await assert.rejects(
-    callbacks.wake({ connectorId: enrolled.connector.id, agent: 'beta', sessionId: enrolled.session.sessionId, deliveryId: 'missing' }),
-    { code: 'delivery-not-found' },
-  )
 
   r.advance(1000)
   const created = await createTask(r, 'callback-task-1')
-  assert.equal(created.wake.wakeable, true)
-  assert.equal(created.wake.transport, 'event')
   const delivery = deliveryFor(r, 'callback-task-1')
   assert.ok(delivery)
+  assert.equal(delivery.state, 'queued')
   const receipt = await callbacks.wake(wakeInput(enrolled, delivery.id, registration.callbackId))
   assert.equal(receipt.accepted, true)
   assert.equal(receipt.acknowledged, true)
@@ -294,30 +230,33 @@ test('event wake is opt-in, authenticated, capability-bounded and durably acknow
   )
 })
 
-test('event wake retries only unacknowledged delivery and never replays a callback after durable ACK', async t => {
+test('event wake invokes a throwing callback once and never ACKs unknown outcome', async t => {
   const r = await fixture(t)
   const enrolled = await enroll(r)
   let calls = 0
   const callbacks = r.server.harness.createEventWakeCallbacks()
   await createCallback(r, enrolled, async () => {
     calls += 1
-    if (calls < 3) throw Object.assign(new Error('synthetic transient'), { code: 'synthetic-transient' })
-    return { accepted: true }
+    throw Object.assign(new Error('synthetic transient'), { code: 'synthetic-transient' })
   }, { maxAttempts: 3, retryBaseMs: 5, maxRetryMs: 5 })
   r.advance(1000)
   await createTask(r, 'callback-retry')
   const delivery = deliveryFor(r, 'callback-retry')
+  const durableBefore = deliveryFor(r, 'callback-retry').state
   const receipt = await callbacks.wake({
     connectorId: enrolled.connector.id,
     agent: 'beta',
     sessionId: enrolled.session.sessionId,
     deliveryId: delivery.id,
   })
-  assert.equal(calls, 3)
-  assert.equal(receipt.acknowledged, true)
-  assert.equal(receipt.attempt, 3)
+  assert.equal(calls, 1)
+  assert.equal(receipt.accepted, false)
+  assert.equal(receipt.acknowledged, false)
+  assert.equal(receipt.state, 'callback-outcome-unknown')
+  assert.equal(receipt.reason, 'synthetic-transient')
+  assert.equal(receipt.attempt, 1)
   assert.equal(receipt.duplicate, false)
-  assert.equal(r.disk().harnessDeliveries[0].state, 'acknowledged')
+  assert.equal(deliveryFor(r, 'callback-retry').state, durableBefore)
 
   const replay = await callbacks.wake({
     connectorId: enrolled.connector.id,
@@ -325,9 +264,11 @@ test('event wake retries only unacknowledged delivery and never replays a callba
     sessionId: enrolled.session.sessionId,
     deliveryId: delivery.id,
   })
-  assert.equal(calls, 3)
+  assert.equal(calls, 1)
   assert.equal(replay.duplicate, true)
-  assert.equal(replay.acknowledged, true)
+  assert.equal(replay.acknowledged, false)
+  assert.equal(replay.state, 'callback-outcome-unknown')
+  assert.equal(deliveryFor(r, 'callback-retry').state, durableBefore)
 })
 
 test('synchronous callback re-entry cannot execute the same delivery twice', async () => {

@@ -13,6 +13,10 @@ export { CALLBACK_BOUNDARY_PROOF, publicCallbackReceipt }
 
 const ACK_STATES = new Set(['acknowledged', 'running', 'completed'])
 const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled', 'expired', 'superseded'])
+// Registry generations in one process share execution gates for the same
+// durable store. A real process restart has no entry here and must rely on the
+// persisted claim, failing closed when its outcome is unknown.
+const executionRegistries = new WeakMap()
 
 function callbackError(message, code = 'callback-invalid', status = 400) {
   const error = new Error(message)
@@ -84,9 +88,14 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
   // One active callback per connector. A new authenticated session replaces
   // the prior registration, preventing two sessions from executing one delivery.
   const adapters = new Map()
-  // Execution is serialized per connector delivery across registration
-  // generations. Close must not clear an active gate while caller code runs.
-  const executions = new Map()
+  // Execution is serialized per durable store and connector delivery across
+  // registration generations in this process. A different process cannot share
+  // this gate; its persisted claim is the durable authority instead.
+  let executions = executionRegistries.get(store)
+  if (!executions) {
+    executions = new Map()
+    executionRegistries.set(store, executions)
+  }
 
   function keyFor(connectorId, agent) {
     return `${String(connectorId || '')}\n${String(agent || '').trim().toLowerCase()}`

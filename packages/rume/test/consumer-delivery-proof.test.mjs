@@ -1,0 +1,1 @@
+// Temporary anchor: exact inspected consumer delivery proof implementation follows.

@@ -263,6 +263,17 @@ export function createCallbackAdapter({
         createdAt: new Date(now()).toISOString(),
       })
     }
+    if (existing && existing.accepted !== true) {
+      // Caller code was already entered. Its result did not prove acceptance,
+      // so a retry must never invoke it again. This includes an explicit
+      // rejection and an outcome left unknown by a throw or process loss.
+      return publicCallbackReceipt({
+        ...existing,
+        duplicate: true,
+        reason: existing.reason || 'callback-already-entered',
+        createdAt: new Date(now()).toISOString(),
+      })
+    }
     const durableState = String(delivery.state || 'queued')
     if (TERMINAL_STATES.has(durableState)) {
       throw adapterError('Delivery is terminal.', 'invalid-task-transition', 409)

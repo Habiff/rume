@@ -46,13 +46,13 @@ test('consumer sees plain-language delivery from the actual owner room', async (
       state: 'Delivered to assistant', delivered: true,
     })
     assert.equal(JSON.stringify(deliveryStatusForOwner(stored)).includes('private project'), false)
-    // The actual owner-room scripts expose this mapping to the consumer UI.
-    const helper = await (await fetch(server.url + '/delivery-status.mjs')).text()
-    assert.match(helper, /Delivered to assistant/)
+    const helper = await (await fetch(server.url + '/delivery-status.js')).text()
+    assert.match(helper, /function deliveryStatusForOwner/)
     const ui = await (await fetch(server.url + '/app.js')).text()
-    assert.match(ui, /deliveryStatusForOwner/)
+    assert.match(ui, /deliveryStatusForOwner\(delivery\)/)
+    assert.match(ui, /label\.state/)
     const index = await (await fetch(server.url + '/')).text()
-    assert.match(index, /Your agents, in one room\./)
+    assert.match(index, /<script src="\/delivery-status\.js"><\/script>[\s\S]*<script src="\/app\.js"><\/script>/)
   } finally {
     await server.close()
     rmSync(home, { recursive: true, force: true })
@@ -71,22 +71,18 @@ test('isolated update backup preserves owner data and restore recovers it', () =
     writeFileSync(dataFile, originalData)
     writeFileSync(configFile, originalConfig)
     writeFileSync(wakeFile, originalWake)
-
     const backup = backupFiles({ home, dataFile, now: new Date('2026-12-31T16:00:00Z') })
     assert.deepEqual(backup.saved.map(({ from }) => from).sort(), [configFile, dataFile, wakeFile].sort())
     assert.deepEqual(backup.saved.map(({ to }) => to).sort(), [
       join(backup.dir, 'config.json'), join(backup.dir, 'rume-data.json'), join(backup.dir, 'wake.json'),
     ].sort())
     for (const { from, to } of backup.saved) assert.equal(readFileSync(to, 'utf8'), readFileSync(from, 'utf8'))
-
-    // Simulate the updater replacing owner data after the pre-update backup.
     writeFileSync(dataFile, '{"messages":[{"id":"changed-by-update"}]}')
     assert.notEqual(readFileSync(dataFile, 'utf8'), originalData)
     assert.equal(restoreFiles(backup), 3)
     assert.equal(readFileSync(dataFile, 'utf8'), originalData)
     assert.equal(readFileSync(configFile, 'utf8'), originalConfig)
     assert.equal(readFileSync(wakeFile, 'utf8'), originalWake)
-    // User data lives in the documented file and is not overwritten by backing up.
     assert.match(readFileSync(join(backup.dir, 'rume-data.json'), 'utf8'), /private owner message/)
   } finally {
     rmSync(home, { recursive: true, force: true })

@@ -198,7 +198,6 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
     ) || null
     const callbackId = randomUUID()
     const wrappedOnEvent = async event => {
-      const identity = deliveryIdentity(event)
       updateClaim(connector.id, identity.deliveryId, callbackId, {
         state: 'entered',
         accepted: false,
@@ -305,10 +304,11 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       }
       const claim = claimFor(session, entry.callbackId, current)
       if (claim.entered) {
-        // Caller code was already entered, possibly in another process. Never
-        // invoke the replacement callback. Accepted/entered work may still
-        // reconcile its ACK, but only through the durable harness ACK path.
-        if (claim.claim.state === 'accepted' || claim.claim.state === 'entered') {
+        // A claim from this process may have been created before caller code
+        // ran, so it cannot prove acceptance. If it came from a prior process
+        // its outcome is unknown; never ACK it as delivered or invoke a
+        // replacement callback. Accepted claims can reconcile their ACK.
+        if (claim.claim.state === 'accepted') {
           const attempt = claim.claim.attempt || 1
           try {
             const acknowledgment = await ack({
@@ -338,6 +338,15 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
               reason: String(error?.code || 'ack-failed'),
             })
           }
+        }
+        if (claim.claim.state === 'entered') {
+          return claimReceipt(session, current, claim.claim, {
+            accepted: false,
+            acknowledged: false,
+            state: 'callback-outcome-unknown',
+            attempt: claim.claim.attempt || 1,
+            reason: 'callback-outcome-unknown',
+          })
         }
         return claimReceipt(session, current, claim.claim, {
           accepted: false,

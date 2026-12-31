@@ -281,65 +281,59 @@ export function createCallbackAdapter({
     let lastReceipt = existing?.accepted ? existing : null
     let callbackAccepted = existing?.accepted === true
     if (!callbackAccepted) {
-      for (let attempt = 1; attempt <= attempts; attempt += 1) {
-        let callbackResult
-        try {
-          callbackResult = await onEvent({
-            version: CALLBACK_EVENT_VERSION,
-            deliveryId: identity.deliveryId,
-            eventId: identity.eventId,
-            taskId: identity.taskId,
-            connectorId: id,
-            agent: recipient,
-            attemptId: identity.attemptId,
-            correlationId: identity.correlationId,
-            idempotencyKey: identity.deliveryId,
-            capabilityScope: [...identity.capabilityScope],
-            payload: clone(delivery.payload),
-            expiresAt: delivery.expiresAt || null,
-            attempt,
-            maxAttempts: attempts,
-          })
-        } catch (error) {
-          const retrying = attempt < attempts
-          lastReceipt = receiptFor(identity, {
-            accepted: false,
-            acknowledged: false,
-            duplicate: false,
-            state: retrying ? 'retrying' : 'rejected',
-            attempt,
-            reason: error?.code || 'callback-failed',
-            nextAttemptAt: retrying
-              ? new Date(now() + delayFor(attempt)).toISOString()
-              : null,
-          })
-          if (retrying) {
-            await sleepImpl(delayFor(attempt))
-            continue
-          }
-          return publicCallbackReceipt(lastReceipt)
-        }
-        if (callbackResult === false || callbackResult?.accepted === false) {
-          lastReceipt = receiptFor(identity, {
-            accepted: false,
-            acknowledged: false,
-            duplicate: false,
-            state: 'rejected',
-            attempt,
-            reason: callbackResult?.reason || 'callback-rejected',
-          })
-          return publicCallbackReceipt(lastReceipt)
-        }
-        callbackAccepted = true
+      // Callback code is at-most-once. It may have caused a side effect before
+      // throwing, so retrying it can duplicate delivery even when no receipt
+      // survived. Only the ACK path is safe to retry.
+      const attempt = 1
+      let callbackResult
+      try {
+        callbackResult = await onEvent({
+          version: CALLBACK_EVENT_VERSION,
+          deliveryId: identity.deliveryId,
+          eventId: identity.eventId,
+          taskId: identity.taskId,
+          connectorId: id,
+          agent: recipient,
+          attemptId: identity.attemptId,
+          correlationId: identity.correlationId,
+          idempotencyKey: identity.deliveryId,
+          capabilityScope: [...identity.capabilityScope],
+          payload: clone(delivery.payload),
+          expiresAt: delivery.expiresAt || null,
+          attempt,
+          maxAttempts: 1,
+        })
+      } catch (error) {
         lastReceipt = receiptFor(identity, {
-          accepted: true,
+          accepted: false,
           acknowledged: false,
           duplicate: false,
-          state: 'accepted',
+          state: 'callback-outcome-unknown',
           attempt,
+          reason: error?.code || 'callback-failed',
+          nextAttemptAt: null,
         })
-        break
+        return publicCallbackReceipt(lastReceipt)
       }
+      if (callbackResult === false || callbackResult?.accepted === false) {
+        lastReceipt = receiptFor(identity, {
+          accepted: false,
+          acknowledged: false,
+          duplicate: false,
+          state: 'rejected',
+          attempt,
+          reason: callbackResult?.reason || 'callback-rejected',
+        })
+        return publicCallbackReceipt(lastReceipt)
+      }
+      callbackAccepted = true
+      lastReceipt = receiptFor(identity, {
+        accepted: true,
+        acknowledged: false,
+        duplicate: false,
+        state: 'accepted',
+        attempt,
+      })
     }
 
     const callbackAttempt = lastReceipt?.attempt || 1

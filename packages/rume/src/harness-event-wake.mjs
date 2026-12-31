@@ -12,11 +12,11 @@ import {
 export { CALLBACK_BOUNDARY_PROOF, publicCallbackReceipt }
 
 const ACK_STATES = new Set(['acknowledged', 'running', 'completed'])
-const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled', 'expired', 'superseded'])
 // Registry generations in one process share execution gates for the same
 // durable store. A real process restart has no entry here and must rely on the
 // persisted claim, failing closed when its outcome is unknown.
 const executionRegistries = new WeakMap()
+const TERMINAL_STATES = new Set(['completed', 'failed', 'cancelled', 'expired', 'superseded'])
 
 function callbackError(message, code = 'callback-invalid', status = 400) {
   const error = new Error(message)
@@ -179,11 +179,19 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
     try {
       persist()
     } catch {
-      // The caller already ran, so preserve the entered claim and let the
-      // adapter report an unknown outcome. Never turn this into a retry.
-      return boundedCallbackClaim(stored.callbackClaim)
+      // In-memory acceptance is not durable acceptance. Restore the entered
+      // claim so a later registry cannot ACK or invoke the caller again.
+      stored.callbackClaim = { ...claim, reason: 'callback-claim-persistence-failed' }
+      throw callbackError('Callback settlement could not be recorded.', 'callback-claim-persistence-failed', 503)
     }
-    return boundedCallbackClaim(stored.callbackClaim)
+    const persisted = boundedCallbackClaim(stored.callbackClaim)
+    if (!persisted || persisted.state !== next.state ||
+        persisted.accepted !== next.accepted || persisted.reason !== next.reason ||
+        persisted.settledAt !== next.settledAt) {
+      stored.callbackClaim = { ...claim, reason: 'callback-claim-persistence-failed' }
+      throw callbackError('Callback settlement could not be recorded.', 'callback-claim-persistence-failed', 503)
+    }
+    return persisted
   }
 
   function claimReceipt(session, delivery, claim, fields) {
@@ -232,8 +240,6 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       try {
         result = await onEvent(event)
       } catch (error) {
-        // A throw does not prove whether caller-side effects happened. Keep the
-        // durable claim unresolved; a later registry must not invoke or ACK it.
         updateClaim(connector.id, identity.deliveryId, callbackId, {
           state: 'entered',
           accepted: false,

@@ -120,6 +120,9 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
     const stored = storedDeliveryFor(session.connector.id, identity.deliveryId)
     if (!stored) throw callbackError('Delivery not found for this connector.', 'delivery-not-found', 404)
     const existing = boundedCallbackClaim(stored.callbackClaim)
+    if (stored.callbackClaim !== undefined && stored.callbackClaim !== null && !existing) {
+      throw callbackError('Stored callback claim is invalid.', 'callback-claim-invalid', 409)
+    }
     if (existing) {
       if (existing.deliveryId !== identity.deliveryId ||
           existing.attemptId !== identity.attemptId ||
@@ -141,7 +144,11 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
     }
     stored.callbackClaim = claim
     // Persist synchronously before handing any event to caller-controlled code.
-    persist()
+    try {
+      persist()
+    } catch {
+      throw callbackError('Callback claim could not be recorded.', 'callback-claim-failed', 503)
+    }
     if (boundedCallbackClaim(stored.callbackClaim)?.callbackId !== callbackId) {
       throw callbackError('Callback claim could not be recorded.', 'callback-claim-failed', 503)
     }
@@ -160,7 +167,13 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       settledAt: fields.settledAt === undefined ? claim.settledAt : fields.settledAt,
     }
     stored.callbackClaim = next
-    persist()
+    try {
+      persist()
+    } catch {
+      // The caller already ran, so preserve the entered claim and let the
+      // adapter report an unknown outcome. Never turn this into a retry.
+      return boundedCallbackClaim(stored.callbackClaim)
+    }
     return boundedCallbackClaim(stored.callbackClaim)
   }
 
@@ -210,12 +223,14 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       try {
         result = await onEvent(event)
       } catch (error) {
+        // A throw does not prove whether caller-side effects happened. Keep the
+        // durable claim unresolved; a later registry must not invoke or ACK it.
         updateClaim(connector.id, identity.deliveryId, callbackId, {
-          state: 'rejected',
+          state: 'entered',
           accepted: false,
           attempt: Number.isSafeInteger(event.attempt) ? event.attempt : 1,
           reason: String(error?.code || 'callback-failed').slice(0, 120),
-          settledAt: new Date().toISOString(),
+          settledAt: null,
         })
         throw error
       }

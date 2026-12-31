@@ -146,6 +146,7 @@ test('a durable callback claim blocks a fresh registry without re-invoking calle
   assert.equal(firstCalls, 1)
   assert.equal(firstReceipt.acknowledged, false)
   assert.ok(delivery.callbackClaim)
+  assert.equal(delivery.callbackClaim.state, 'accepted')
 
   // Model a process restart: a new registry sees the same durable delivery.
   delivery.state = 'delivered'
@@ -160,4 +161,27 @@ test('a durable callback claim blocks a fresh registry without re-invoking calle
   assert.equal(secondReceipt.acknowledged, true)
   assert.equal(ackCalls.s2, 1)
   assert.equal(delivery.state, 'acknowledged')
+})
+
+test('an unresolved callback claim after restart is not ACKed or invoked again', async () => {
+  const { delivery, store, harness, ackCalls } = scenario()
+  let replacementCalls = 0
+  delivery.callbackClaim = {
+    deliveryId: 'delivery-residual', eventId: 'event-residual', taskId: 'task-residual',
+    sessionId: 'lost-session', callbackId: 'lost-callback', attemptId: 'attempt-residual',
+    correlationId: 'correlation-residual', state: 'entered', accepted: false,
+    attempt: 1, reason: 'callback-outcome-unknown',
+    claimedAt: new Date().toISOString(), settledAt: null,
+  }
+  const callbacks = createEventWakeCallbacks({ harness, store })
+  const registration = callbacks.register({
+    connectorId: 'connector-residual', agent: 'beta', sessionId: 's2',
+    onEvent: async () => { replacementCalls += 1; return { accepted: true } },
+  })
+  const receipt = await callbacks.wake(input('s2', registration.callbackId))
+  assert.equal(replacementCalls, 0)
+  assert.equal(ackCalls.s2, 0)
+  assert.equal(receipt.acknowledged, false)
+  assert.equal(receipt.state, 'callback-outcome-unknown')
+  assert.equal(delivery.state, 'delivered')
 })

@@ -198,6 +198,7 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
     ) || null
     const callbackId = randomUUID()
     const wrappedOnEvent = async event => {
+      const identity = deliveryIdentity(event)
       updateClaim(connector.id, identity.deliveryId, callbackId, {
         state: 'entered',
         accepted: false,
@@ -209,13 +210,12 @@ export function createEventWakeCallbacks({ harness, store } = {}) {
       try {
         result = await onEvent(event)
       } catch (error) {
-        const finalAttempt = Number(event.attempt) >= Number(event.maxAttempts || 1)
         updateClaim(connector.id, identity.deliveryId, callbackId, {
-          state: finalAttempt ? 'rejected' : 'entered',
+          state: 'rejected',
           accepted: false,
           attempt: Number.isSafeInteger(event.attempt) ? event.attempt : 1,
           reason: String(error?.code || 'callback-failed').slice(0, 120),
-          settledAt: finalAttempt ? new Date().toISOString() : null,
+          settledAt: new Date().toISOString(),
         })
         throw error
       }

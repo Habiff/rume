@@ -161,14 +161,21 @@ test('close/replacement across a fresh registry cannot duplicate caller code', a
     onEvent: async () => { secondCalls += 1; return { accepted: true } },
     maxAttempts: 1,
   })
-  const secondReceipt = await secondRegistry.wake(input('s2', second.callbackId))
+  let secondSettled = false
+  const secondWake = secondRegistry.wake(input('s2', second.callbackId)).then(receipt => {
+    secondSettled = true
+    return receipt
+  })
+  await new Promise(resolve => setTimeout(resolve, 25))
+  assert.equal(secondSettled, false)
+  releaseFirst()
+  const [firstReceipt, secondReceipt] = await Promise.all([firstWake, secondWake])
+  assert.equal(firstCalls, 1)
   assert.equal(secondCalls, 0)
   assert.equal(secondReceipt.acknowledged, true)
-  assert.equal(delivery.state, 'acknowledged')
-  releaseFirst()
-  const firstReceipt = await firstWake
-  assert.equal(firstCalls, 1)
+  assert.equal(secondReceipt.duplicate, true)
   assert.equal(firstReceipt.acknowledged, true)
+  assert.equal(delivery.state, 'acknowledged')
 })
 
 test('a durable callback claim blocks a fresh registry without re-invoking caller code', async () => {
@@ -200,4 +207,44 @@ test('a durable callback claim blocks a fresh registry without re-invoking calle
   assert.equal(secondReceipt.acknowledged, true)
   assert.equal(ackCalls.s2, 1)
   assert.equal(delivery.state, 'acknowledged')
+})
+
+test('an unresolved callback claim after restart is not ACKed or invoked again', async () => {
+  const { delivery, store, harness, ackCalls } = scenario()
+  let replacementCalls = 0
+  delivery.callbackClaim = {
+    deliveryId: 'delivery-residual', eventId: 'event-residual', taskId: 'task-residual',
+    sessionId: 'lost-session', callbackId: 'lost-callback', attemptId: 'attempt-residual',
+    correlationId: 'correlation-residual', state: 'entered', accepted: false,
+    attempt: 1, reason: 'callback-outcome-unknown',
+    claimedAt: new Date().toISOString(), settledAt: null,
+  }
+  const callbacks = createEventWakeCallbacks({ harness, store })
+  const registration = callbacks.register({
+    connectorId: 'connector-residual', agent: 'beta', sessionId: 's2',
+    onEvent: async () => { replacementCalls += 1; return { accepted: true } },
+  })
+  const receipt = await callbacks.wake(input('s2', registration.callbackId))
+  assert.equal(replacementCalls, 0)
+  assert.equal(ackCalls.s2, 0)
+  assert.equal(receipt.acknowledged, false)
+  assert.equal(receipt.state, 'callback-outcome-unknown')
+  assert.equal(delivery.state, 'delivered')
+})
+
+test('claim write failure fails closed before invoking caller code', async () => {
+  const { delivery, store, harness } = scenario()
+  let calls = 0
+  store.touch = () => { throw new Error('synthetic disk failure') }
+  const callbacks = createEventWakeCallbacks({ harness, store })
+  const registration = callbacks.register({
+    connectorId: 'connector-residual', agent: 'beta', sessionId: 's1',
+    onEvent: async () => { calls += 1; return { accepted: true } },
+  })
+  await assert.rejects(
+    callbacks.wake(input('s1', registration.callbackId)),
+    { code: 'callback-claim-failed' },
+  )
+  assert.equal(calls, 0)
+  assert.equal(delivery.state, 'delivered')
 })

@@ -1,6 +1,5 @@
-// Regression coverage for the two residual in-flight replacement paths found
-// at a90e4fe: ACK failure after callback entry and close() while a callback is
-// still running. Uses the public registry with an in-memory durable store.
+// Regression coverage for callback entry, durable ACK and restart behavior.
+// Uses the public registry with an in-memory durable store.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEventWakeCallbacks } from '../src/harness-event-wake.mjs'

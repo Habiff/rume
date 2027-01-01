@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 // Consumer delivery and isolated lifecycle proof.
 // Synthetic local server and filesystem fixtures only: not real model/live
 // harness acceptance, installed-package proof, or release approval.
@@ -39,12 +40,27 @@ test('consumer sees plain-language delivery from the actual owner room', async (
     assert.deepEqual(deliveryStatusForOwner({ ...sent.deliveries[0], recipientOnline: false }), {
       state: 'Waiting — assistant offline', delivered: false, reconnect: true,
     })
+    const room = await call('GET', '/api/state')
+    const uiContext = { API: { state: room }, fmtFull: String, el: (_, attrs, ...children) => children.join('') }
+    const script = await (await fetch(server.url + '/app.js')).text()
+    runInNewContext(await (await fetch(server.url + '/delivery-status.js')).text(), uiContext)
+    for (const name of ['agentByName', 'renderReceipt']) {
+      const start = script.indexOf(`function ${name}(`)
+      runInNewContext(script.slice(start, script.indexOf('\n}', start) + 2), uiContext)
+    }
+    const queued = room.deliveries.find(d => d.id === sent.deliveries[0].id)
+    assert.equal(queued.state, 'queued')
+    assert.equal(room.agents.find(a => a.name === 'helper').wakeable, false)
+    assert.match(uiContext.renderReceipt(queued), /Queued.*cannot wake/)
+    assert.equal((await fetch(server.url + '/connection-guide.js')).status, 200)
     const inbox = await call('GET', '/api/inbox?agent=helper&wait=0', undefined, AGENT_KEY)
     assert.equal(inbox.count, 1)
     assert.equal(inbox.messages[0].deliveryId, sent.deliveries[0].id)
     const state = await call('GET', '/api/state')
     const stored = state.deliveries.find((d) => d.id === sent.deliveries[0].id)
     assert.equal(stored.state, 'delivered')
+    assert.match(uiContext.renderReceipt(stored), /Delivered to assistant/)
+    assert.doesNotMatch(uiContext.renderReceipt(stored), /Queued|acknowledged/)
     assert.deepEqual(deliveryStatusForOwner(stored), {
       state: 'Delivered to assistant', delivered: true,
     })

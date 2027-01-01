@@ -5,8 +5,11 @@ export function initialConnectionGuide() {
 }
 
 export function connectionGuideLabel(guide = initialConnectionGuide()) {
-  if (guide.canWake === false && guide.state !== 'unconnected' && guide.state !== 'acknowledged' && guide.state !== 'error') {
-    return 'This connection cannot wake the assistant. Your message stays queued and is not acknowledged.'
+if (guide && ['connected', 'offline'].includes(guide.state)) {
+    const status = guide.state === 'connected' ? 'Connected.' : 'Offline.'
+    if (guide.canWake === false) return `${status} Rume cannot wake the assistant. Open its app to check for messages.`
+    if (guide.canWake === true) return `${status} Automatic wake is available.`
+    return `${status} Wake availability is unknown.`
   }
   switch (guide.state) {
     case 'unconnected':
@@ -30,7 +33,7 @@ export function applyAdapterEvent(guide, event = {}) {
   const current = { ...initialConnectionGuide(), ...guide }
   const type = String(event.type || '')
   if (type === 'session-ready') {
-    return { ...current, state: 'connected', error: null, wake: false, canWake: event.canWake === true }
+    return { ...current, state: 'connected', error: null, wake: false, canWake: typeof event.canWake === 'boolean' ? event.canWake : null }
   }
   if (type === 'delivery') {
     if (current.state === 'unconnected') return { ...current, state: 'error', delivered: false, error: 'no-session' }

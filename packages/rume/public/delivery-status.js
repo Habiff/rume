@@ -4,6 +4,9 @@
     const state = String(input.state || 'queued')
     const reason = String(input.reason || '')
     if (state === 'queued') {
+      if (input.canWake === false) {
+        return { state: 'Queued — Rume cannot wake this assistant. Open its app to check for messages.', delivered: false, reconnect: input.recipientOnline === false }
+      }
       if (input.recipientOnline === false) {
         return { state: 'Waiting — assistant offline', delivered: false, reconnect: true }
       }

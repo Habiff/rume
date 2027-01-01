@@ -941,6 +941,7 @@ function renderReceipt(delivery) {
   const recipient = agentByName(delivery.recipient)
   const label = deliveryStatusForOwner({
     ...delivery,
+    canWake: recipient?.wakeable,
     recipientOnline: recipient ? recipient.online : null,
   })
   const parts = [label.state]
@@ -2220,8 +2221,6 @@ function renderSettings() {
   const body = settingsBody
   const previousScroll = body.scrollTop
   const frag = document.createDocumentFragment()
-  const guide = typeof connectionGuideLabel === 'function' ? connectionGuideLabel(API.connectionGuide || initialConnectionGuide()) : 'Not connected. Choose an app on this computer, then start a new session there.'
-  frag.append(el('p', { class: 'connect-lead', role: 'status' }, guide))
   if (API.settingsError) frag.append(el('div', { class: 'settings-note', role: 'alert' }, API.settingsError))
   if (['general', 'agents', 'access'].includes(API.settingsTab) && !settingsReady()) {
     frag.append(el('p', { class: 'settings-loading' }, API.settingsLoading || API.settingsError ? 'Looking for agent apps on this computer…' : 'Loading settings…'))
@@ -2551,6 +2550,11 @@ function renderUpdatesTab() {
 
 function renderConnectModal() {
   const frag = document.createDocumentFragment()
+  for (const agent of API.state?.agents || []) {
+    if (agent.archived) continue
+    const guide = connectionGuideLabel({ state: agent.online ? 'connected' : 'offline', canWake: agent.wakeable })
+    frag.append(el('p', { class: 'connect-lead', role: 'status' }, `@${agent.name} · ${guide}`))
+  }
   if (API.settingsError) frag.append(el('div', { class: 'settings-note', role: 'alert' }, API.settingsError))
   if (!settingsReady()) {
     frag.append(el('p', { class: 'settings-loading' }, API.settingsLoading || API.settingsError ? 'Looking for agent apps on this computer…' : 'Loading…'))

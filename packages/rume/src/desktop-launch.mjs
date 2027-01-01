@@ -119,6 +119,7 @@ if (isMain) {
     // Native adapters own the window loop; the Node process remains the local
     // service supervisor until the user exits.
     await launched.shell.waitForClose()
+    await launched.shell.stop()
   } catch (error) {
     fail(`Rume desktop could not start: ${error?.message || error}`)
   }

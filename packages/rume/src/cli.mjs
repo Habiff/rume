@@ -1316,6 +1316,7 @@ export async function runCli(argv = process.argv.slice(2), { home = rumeHome(), 
         out(`Rume desktop is open (${launched.kind}).`)
       }
       await launched.shell.waitForClose()
+      await launched.shell.stop()
       return 0
     }
     case 'status':

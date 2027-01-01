@@ -61,9 +61,10 @@ await chmod(join(appDir, 'runtime', 'node'), 0o755)
 const binDir = join(rootfs, 'usr', 'bin')
 await mkdir(binDir, { recursive: true })
 await writeFile(join(binDir, 'habiff-rume'), `#!/bin/sh
-HABIFF_RUME_LAUNCHER=/usr/bin/habiff-rume
+RUME_ROOT=$(CDPATH= cd "$(dirname "$0")/../lib/habiff-rume" && pwd)
+HABIFF_RUME_LAUNCHER="$0"
 export HABIFF_RUME_LAUNCHER
-exec /usr/lib/habiff-rume/rume "$@"
+exec "$RUME_ROOT/rume" "$@"
 `)
 await chmod(join(binDir, 'habiff-rume'), 0o755)
 const desktopDir = join(rootfs, 'usr', 'share', 'applications')

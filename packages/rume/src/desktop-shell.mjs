@@ -130,6 +130,7 @@ export function createDesktopShell({
   let startedHere = false
   let closing = false
   let serviceHealth = null
+  let stopPromise = null
   const closeWaiters = new Set()
 
   const notifyClosed = () => {
@@ -153,18 +154,32 @@ export function createDesktopShell({
   async function ensureService() {
     config = ensureConfig({ home, port, host, env })
     const candidateClient = clientFactory({ url: config.url, ownerToken: config.ownerToken })
+    let health = null
     try {
-      const health = await candidateClient.health()
-      if (health?.ok && health.service === 'habiff-rume' && health.instanceId) {
-        const verifiedInstance = await candidateClient.verifyOwnerIdentity()
-        if (verifiedInstance !== health.instanceId) throw new Error('Rume identity changed during verification.')
-        serviceHealth = health
-        startedHere = false
-        emit('service-reused', { url: redactedRoomUrl(config.url), instanceId: health.instanceId })
-        return
-      }
+      health = await candidateClient.health()
     } catch {
       // No verified service yet.
+    }
+    if (health?.ok && health.service === 'habiff-rume' && health.instanceId) {
+      let verifiedInstance = null
+      try {
+        verifiedInstance = await candidateClient.verifyOwnerIdentity()
+      } catch {
+        verifiedInstance = null
+      }
+      if (!verifiedInstance || verifiedInstance !== health.instanceId) {
+        throw new DesktopShellError(
+          'Another Rume service owns this address, but this desktop identity cannot verify it.',
+          'service-identity-mismatch',
+        )
+      }
+      serviceHealth = health
+      startedHere = false
+      emit('service-reused', { url: redactedRoomUrl(config.url), instanceId: health.instanceId })
+      return
+    }
+    if (health) {
+      throw new DesktopShellError('Another service owns this Rume address.', 'service-address-occupied')
     }
 
     const childEnv = {
@@ -184,7 +199,9 @@ export function createDesktopShell({
     childState = pendingChildState
     child = spawnImpl(runtimePath, [servePath, '--port', String(config.port), '--host', config.host], {
       detached: platform !== 'win32',
-      stdio: ['ignore', 'ignore', 'ignore'],
+      stdio: env.HABIFF_RUME_DESKTOP_DEBUG === '1'
+        ? ['ignore', 'inherit', 'inherit']
+        : ['ignore', 'ignore', 'ignore'],
       env: childEnv,
       windowsHide: true,
     })
@@ -277,23 +294,31 @@ export function createDesktopShell({
   }
 
   async function stop() {
-    if (closing) return getState()
+    if (stopPromise) return stopPromise
     closing = true
-    if (view) {
-      try { await webview.close?.(view) } catch { /* close */ }
-      view = null
-    }
-    if (startedHere && child && !childState?.exit) {
-      try { child.kill('SIGTERM') } catch { /* cleanup */ }
-    }
-    child = null
-    childState = null
-    serviceHealth = null
-    config = null
-    startedHere = false
-    emit('stopped')
-    notifyClosed()
-    return getState()
+    stopPromise = (async () => {
+      if (view) {
+        try { await webview.close?.(view) } catch { /* close */ }
+        view = null
+      }
+      const ownedChild = startedHere ? child : null
+      const ownedState = startedHere ? childState : null
+      try { emit('stopping', { pid: ownedChild?.pid || null }) } catch { /* observers */ }
+      if (ownedChild && !ownedState?.exit) {
+        try { ownedChild.kill('SIGTERM') } catch { /* cleanup */ }
+        const deadline = Date.now() + 5000
+        while (!ownedState?.exit && Date.now() < deadline) await sleep(25)
+      }
+      child = null
+      childState = null
+      serviceHealth = null
+      config = null
+      startedHere = false
+      emit('stopped')
+      notifyClosed()
+      return getState()
+    })()
+    return stopPromise
   }
 
   return { start, show, hide, stop, getState, waitForClose }

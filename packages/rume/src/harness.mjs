@@ -878,6 +878,7 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
       payload: clone(event.payload),
       expiresAt: event.expiresAt,
       state: delivery.state,
+      callbackClaim: delivery.callbackClaim ? clone(delivery.callbackClaim) : null,
     }
   }
 

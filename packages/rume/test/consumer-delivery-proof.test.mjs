@@ -38,7 +38,7 @@ test('consumer sees plain-language delivery from the actual owner room', async (
     })
     const inbox = await call('GET', '/api/inbox?agent=helper&wait=0', undefined, AGENT_KEY)
     assert.equal(inbox.count, 1)
-    assert.equal(inbox.deliveries[0].state, 'delivered')
+    assert.equal(inbox.messages[0].deliveryId, sent.deliveries[0].id)
     const state = await call('GET', '/api/state')
     const stored = state.deliveries.find((d) => d.id === sent.deliveries[0].id)
     assert.equal(stored.state, 'delivered')

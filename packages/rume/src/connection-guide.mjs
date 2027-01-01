@@ -1,10 +1,13 @@
 const STATES = new Set(['unconnected', 'connected', 'delivered', 'acknowledged', 'error', 'retry'])
 
 export function initialConnectionGuide() {
-  return { state: 'unconnected', delivered: false, acknowledged: false, wake: false, ackId: null, error: null }
+  return { state: 'unconnected', delivered: false, acknowledged: false, wake: false, canWake: null, ackId: null, error: null }
 }
 
 export function connectionGuideLabel(guide = initialConnectionGuide()) {
+  if (guide.canWake === false && guide.state !== 'unconnected' && guide.state !== 'acknowledged' && guide.state !== 'error') {
+    return 'This connection cannot wake the assistant. Your message stays queued and is not acknowledged.'
+  }
   switch (guide.state) {
     case 'unconnected':
       return 'Not connected. Choose an app on this computer, then start a new session there.'
@@ -27,7 +30,7 @@ export function applyAdapterEvent(guide, event = {}) {
   const current = { ...initialConnectionGuide(), ...guide }
   const type = String(event.type || '')
   if (type === 'session-ready') {
-    return { ...current, state: 'connected', error: null, wake: false }
+    return { ...current, state: 'connected', error: null, wake: false, canWake: event.canWake === true }
   }
   if (type === 'delivery') {
     if (current.state === 'unconnected') return { ...current, state: 'error', delivered: false, error: 'no-session' }

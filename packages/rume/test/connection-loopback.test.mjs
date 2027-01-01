@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { startRumeServer } from '../src/server.mjs'
 import { RumeClient } from '../src/client.mjs'
 import { secretProof } from '../src/harness.mjs'
-import { applyAdapterEvent, initialConnectionGuide } from '../src/connection-guide.mjs'
+import { applyAdapterEvent, connectionGuideLabel, initialConnectionGuide } from '../src/connection-guide.mjs'
 
 const OWNER = 'owner-loopback-guide-0123456789'
 const SHARED = 'shared-loopback-guide-key-0123456789'
@@ -34,12 +34,16 @@ test('loopback guide connects, acknowledges once, and does not claim wake', asyn
       action: 'connect', connectorId: registered.connector.id,
       nonce: challenge.nonce, proof: secretProof(registered.secret, challenge),
     })
-    guide = applyAdapterEvent(guide, { type: 'session-ready' })
-    assert.equal(guide.state, 'connected')
+    guide = applyAdapterEvent(guide, { type: 'session-ready', canWake: server.waker != null })
+    assert.equal(guide.canWake, false)
+    assert.match(connectionGuideLabel(guide), /cannot wake the assistant/)
+    assert.equal(guide.acknowledged, false)
     const created = await new RumeClient({ url: server.url, agentKey: KEYS.alpha }).task({
       action: 'create', id: 'loopback-ack-1', to: 'beta', capabilityScope: ['receipt.sum'], payload: { cents: [1] },
     })
     const delivery = server.store.data.harnessDeliveries.find(item => item.taskId === created.task.id)
+    assert.notEqual(created.task.state, 'acknowledged')
+    assert.equal(guide.ackId, null)
     guide = applyAdapterEvent(guide, { type: 'delivery' })
     const acked = await agent({
       action: 'ack', sessionId: session.sessionId, deliveryId: delivery.id, eventId: delivery.eventId, taskId: created.task.id,

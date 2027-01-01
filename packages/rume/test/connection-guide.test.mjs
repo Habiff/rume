@@ -11,6 +11,9 @@ test('synthetic adapter states stay truthful and acknowledgements are idempotent
   assert.equal(guide.delivered, false)
   guide = applyAdapterEvent(initialConnectionGuide(), { type: 'session-ready' })
   assert.equal(guide.state, 'connected')
+  guide = applyAdapterEvent(guide, { type: 'session-ready', canWake: false })
+  assert.match(connectionGuideLabel(guide), /cannot wake the assistant/)
+  assert.equal(guide.acknowledged, false)
   assert.equal(guide.wake, false)
   guide = applyAdapterEvent(guide, { type: 'delivery' })
   assert.deepEqual({ state: guide.state, delivered: guide.delivered, acknowledged: guide.acknowledged }, {

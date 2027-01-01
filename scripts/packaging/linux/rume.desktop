@@ -2,7 +2,7 @@
 Type=Application
 Name=Rume
 Comment=One room. Every agent.
-Exec=/usr/bin/habiff-rume open
+Exec=/usr/bin/habiff-rume desktop
 Icon=rume
 Terminal=false
 Categories=Development;

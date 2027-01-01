@@ -2,7 +2,7 @@
 // the bundled runtime and a real native webview host without browser fallback.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,6 +53,20 @@ test('desktop launcher resolves bundled runtime and native WebKitGTK host', () =
     )
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('desktop launcher resolves the packaged runtime beside the app directory', () => {
+  const stage = mkdtempSync(join(tmpdir(), 'rume-desktop-stage-layout-'))
+  const app = join(stage, 'app')
+  const runtime = join(stage, 'runtime')
+  try {
+    mkdirSync(app, { recursive: true })
+    mkdirSync(runtime, { recursive: true })
+    writeFileSync(join(runtime, 'node'), '')
+    assert.equal(resolveRuntime({ root: app, platform: 'linux', env: {} }), join(runtime, 'node'))
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
   }
 })
 
@@ -125,6 +139,26 @@ test('desktop package staging includes launcher and native host assets', async (
   }
 })
 
+test('native host launchers have executable modes', () => {
+  for (const name of ['linux-webkitgtk-host', 'linux-webkitgtk-host.py']) {
+    const path = join(REPO_ROOT, 'packages', 'rume', 'desktop', 'native', name)
+    assert.equal(Boolean(statSync(path).mode & 0o111), true, name)
+  }
+})
+
+test('Linux package build tolerates dpkg-only hosts', async () => {
+  const { commandAvailable } = await import('../../../scripts/packaging/common.mjs')
+  assert.equal(typeof commandAvailable, 'function')
+  const build = readFileSync(join(REPO_ROOT, 'scripts', 'packaging', 'build-linux.mjs'), 'utf8')
+  const wrapper = readFileSync(join(REPO_ROOT, 'scripts', 'packaging', 'linux-build.mjs'), 'utf8')
+  assert.match(build, /if \(formats\.deb\)/)
+  assert.match(build, /if \(formats\.rpm\)/)
+  assert.match(build, /python3-gi-cairo/)
+  assert.match(build, /gir1\.2-webkit2-4\.1/)
+  assert.match(wrapper, /error\?\.code !== 'ENOENT'/)
+  assert.match(wrapper, /produced no installable artifacts/)
+})
+
 test('CLI exposes a distinct desktop command and does not route it to browser open', async () => {
   const { HELP, __test } = await import('../src/cli.mjs')
   assert.match(HELP, /desktop\s+Open the native desktop webview room/)
@@ -134,5 +168,7 @@ test('CLI exposes a distinct desktop command and does not route it to browser op
     encoding: 'utf8',
   })
   assert.match(output, /desktop\s+Open the native desktop webview room/)
-  assert.equal(__test.desktopEntry({ nodePath: '/node', binPath: '/rume.mjs' }).includes('"/rume.mjs" open'), true)
+  assert.equal(__test.desktopEntry({ nodePath: '/node', binPath: '/rume.mjs' }).includes('"/rume.mjs" desktop'), true)
+  const packaged = readFileSync(join(REPO_ROOT, 'scripts', 'packaging', 'linux', 'rume.desktop'), 'utf8')
+  assert.match(packaged, /^Exec=\/usr\/bin\/habiff-rume desktop$/m)
 })

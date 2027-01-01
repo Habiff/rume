@@ -553,7 +553,7 @@ export function desktopEntry({ nodePath, binPath }) {
     'Type=Application',
     'Name=Rume',
     'Comment=One room. Every agent.',
-    `Exec="${nodePath}" "${binPath}" open`,
+    `Exec="${nodePath}" "${binPath}" desktop`,
     'Terminal=false',
     'Categories=Development;',
     '',
@@ -568,7 +568,7 @@ function createShortcut() {
   const desktop = join(homedir(), 'Desktop')
   mkdirSync(desktop, { recursive: true })
   const launcher = launcherPath()
-  const invocation = commandInvocation(['open'])
+  const invocation = commandInvocation([process.platform === 'linux' ? 'desktop' : 'open'])
   if (process.platform === 'win32') {
     const target = join(desktop, 'Rume.lnk')
     const spec = windowsShortcutSpec({

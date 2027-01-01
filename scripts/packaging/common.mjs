@@ -256,6 +256,15 @@ export async function writeExecutable(path, content) {
   await makeExecutable(path)
 }
 
+export function commandAvailable(command) {
+  const result = globalThis.process.getBuiltinModule('node:child_process').spawnSync(command, ['--version'], {
+    cwd: ROOT,
+    stdio: 'ignore',
+    windowsHide: true,
+  })
+  return !result.error && result.status === 0
+}
+
 export function run(command, args, options = {}) {
   const result = globalThis.process.getBuiltinModule('node:child_process').spawnSync(command, args, {
     cwd: ROOT,

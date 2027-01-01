@@ -23,6 +23,7 @@ export function resolveRuntime({ env = process.env, platform = process.platform,
   const base = root || resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const candidates = [
     env.HABIFF_RUME_NODE,
+    platform === 'win32' ? join(base, '..', 'runtime', 'node.exe') : join(base, '..', 'runtime', 'node'),
     platform === 'win32' ? join(base, 'runtime', 'node.exe') : null,
     join(base, 'runtime', 'bin', 'node'),
     join(base, 'runtime', 'node'),

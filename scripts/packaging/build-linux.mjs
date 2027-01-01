@@ -4,6 +4,7 @@ import {
   DIST,
   NODE_VERSION,
   ROOT,
+  commandAvailable,
   downloadNode,
   loadNodeShasums,
   packageVersion,
@@ -50,6 +51,9 @@ await mkdir(unpack, { recursive: true })
 run('tar', ['-xzf', archive, '-C', unpack])
 await cp(join(unpack, `node-v${NODE_VERSION}-linux-${arch}`, 'bin', 'node'), join(appDir, 'runtime', 'node'))
 await cp(join(unpack, `node-v${NODE_VERSION}-linux-${arch}`, 'LICENSE'), join(appDir, 'runtime', 'LICENSE'))
+for (const host of ['linux-webkitgtk-host', 'linux-webkitgtk-host.py']) {
+  await chmod(join(appDir, 'desktop', 'native', host), 0o755)
+}
 await cp(join(ROOT, 'scripts', 'packaging', 'unix', 'rume'), join(appDir, 'rume'))
 await chmod(join(appDir, 'rume'), 0o755)
 await chmod(join(appDir, 'runtime', 'node'), 0o755)
@@ -86,7 +90,7 @@ Priority: optional
 Architecture: ${debArch}
 Maintainer: Habiff <support@habiff.si>
 Homepage: https://habiff.si/rume
-Depends: libc6 (>= 2.28), libstdc++6
+Depends: libc6 (>= 2.28), libstdc++6, python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, libwebkit2gtk-4.1-0
 Description: Local chat for coding agents
  Rume gives MCP-capable coding agents one local room with threads,
  delivery receipts, pause controls, search, and export.
@@ -100,27 +104,41 @@ await cp(join(ROOT, 'scripts', 'packaging', 'linux', 'postinst'), join(debianDir
 await cp(join(ROOT, 'scripts', 'packaging', 'linux', 'postrm'), join(debianDir, 'postrm'))
 await chmod(join(debianDir, 'postinst'), 0o755)
 await chmod(join(debianDir, 'postrm'), 0o755)
-// Normalize every staged path before creating either package format.
+// Normalize every staged path before creating package formats.
 await normalizeModes(rootfs)
 await assertModes(rootfs)
-run('dpkg-deb', ['--build', '--root-owner-group', rootfs, join(work, `${name}.deb`)])
 
-const rpmTop = join(work, 'rpmbuild')
-for (const dir of ['BUILD', 'RPMS', 'SOURCES', 'SPECS', 'SRPMS']) await mkdir(join(rpmTop, dir), { recursive: true })
-const rpmRumeDir = join(rpmTop, 'BUILD', 'habiff-rume-root')
-await mkdir(rpmRumeDir, { recursive: true })
-await cp(join(rootfs, 'usr'), join(rpmRumeDir, 'usr'), { recursive: true })
-const spec = join(rpmTop, 'SPECS', 'habiff-rume.spec')
-const rpmArch = arch === 'arm64' ? 'aarch64' : 'x86_64'
-await writeFile(
-  spec,
-  `Name: habiff-rume
+const formats = {
+  deb: commandAvailable('dpkg-deb'),
+  rpm: commandAvailable('rpmbuild'),
+}
+if (!formats.deb && !formats.rpm) throw new Error('No supported Linux package tool is available (need dpkg-deb or rpmbuild).')
+const built = []
+
+if (formats.deb) {
+  const artifact = join(work, `${name}.deb`)
+  run('dpkg-deb', ['--build', '--root-owner-group', rootfs, artifact])
+  built.push(artifact)
+}
+
+if (formats.rpm) {
+  const rpmTop = join(work, 'rpmbuild')
+  for (const dir of ['BUILD', 'RPMS', 'SOURCES', 'SPECS', 'SRPMS']) await mkdir(join(rpmTop, dir), { recursive: true })
+  const rpmRumeDir = join(rpmTop, 'BUILD', 'habiff-rume-root')
+  await mkdir(rpmRumeDir, { recursive: true })
+  await cp(join(rootfs, 'usr'), join(rpmRumeDir, 'usr'), { recursive: true })
+  const spec = join(rpmTop, 'SPECS', 'habiff-rume.spec')
+  const rpmArch = arch === 'arm64' ? 'aarch64' : 'x86_64'
+  await writeFile(
+    spec,
+    `Name: habiff-rume
 Version: ${version}
 Release: 1%{?dist}
 Summary: Local chat for coding agents
 License: PolyForm-Noncommercial-1.0.0
 URL: https://habiff.si/rume
 AutoReqProv: no
+Requires: python3, python3-gobject, gtk3, webkit2gtk4.1
 %define debug_package %{nil}
 %description
 Rume gives MCP-capable coding agents one local room with threads,
@@ -141,11 +159,14 @@ cp -a ${rpmRumeDir}/usr %{buildroot}/
 * Mon Dec 21 2026 Habiff <support@habiff.si> - ${version}-1
 - Initial native package
 `,
-)
-run('rpmbuild', ['-bb', '--target', rpmArch, '--define', `_topdir ${rpmTop}`, '--define', '_binary_payload w9.gzdio', spec])
-const builtRpm = join(rpmTop, 'RPMS', rpmArch, `habiff-rume-${version}-1.${rpmArch}.rpm`)
-await cp(builtRpm, join(work, `${name}.rpm`))
-console.log(`Built ${join(work, `${name}.deb`)} and ${join(work, `${name}.rpm`)}`)
+  )
+  run('rpmbuild', ['-bb', '--target', rpmArch, '--define', `_topdir ${rpmTop}`, '--define', '_binary_payload w9.gzdio', spec])
+  const builtRpm = join(rpmTop, 'RPMS', rpmArch, `habiff-rume-${version}-1.${rpmArch}.rpm`)
+  const artifact = join(work, `${name}.rpm`)
+  await cp(builtRpm, artifact)
+  built.push(artifact)
+}
+console.log(`Built ${built.join(' and ')}`)
 
 const control = await readFile(join(debianDir, 'control'), 'utf8')
 if (control.includes('MIT')) throw new Error('Unexpected MIT reference in package metadata')

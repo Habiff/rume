@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "product": "Rume",
+  "packageVersion": "0.4.0",
+  "kind": "desktop-webview-preview-manifest",
+  "source": "packages/rume/src/desktop-shell.mjs",
+  "requiredRuntime": {
+    "node": ">=22.20.0",
+    "bundled": true
+  },
+  "ui": {
+    "entry": "packages/rume/public/index.html",
+    "servedBy": "existing Rume server",
+    "browserFallback": false
+  },
+  "platforms": {
+    "win32": {
+      "webview": "WebView2",
+      "artifact": null,
+      "status": "native-toolchain-required"
+    },
+    "darwin": {
+      "webview": "WKWebView",
+      "artifact": null,
+      "status": "native-toolchain-required"
+    },
+    "linux": {
+      "webview": "WebKitGTK",
+      "artifact": null,
+      "status": "native-toolchain-required"
+    }
+  },
+  "capabilityClaims": {
+    "taskWake": "supported-task-callback",
+    "pollingFallback": true,
+    "universalWake": false
+  }
+}

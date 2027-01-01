@@ -109,9 +109,17 @@ await chmod(join(debianDir, 'postrm'), 0o755)
 await normalizeModes(rootfs)
 await assertModes(rootfs)
 
+const requested = new Set((process.env.RUME_LINUX_FORMATS || 'deb,rpm').split(',').map(item => item.trim()).filter(Boolean))
+for (const item of requested) {
+  if (!['deb', 'rpm'].includes(item)) throw new Error(`Unsupported Linux package format: ${item}`)
+}
 const formats = {
-  deb: commandAvailable('dpkg-deb'),
-  rpm: commandAvailable('rpmbuild'),
+  deb: requested.has('deb') && commandAvailable('dpkg-deb'),
+  rpm: requested.has('rpm') && commandAvailable('rpmbuild'),
+}
+if (requested.has('deb') && !commandAvailable('dpkg-deb')) throw new Error('dpkg-deb is required for the requested .deb package.')
+if (requested.has('rpm') && process.env.RUME_LINUX_FORMATS && !commandAvailable('rpmbuild')) {
+  throw new Error('rpmbuild is required when RUME_LINUX_FORMATS explicitly requests rpm.')
 }
 if (!formats.deb && !formats.rpm) throw new Error('No supported Linux package tool is available (need dpkg-deb or rpmbuild).')
 const built = []

@@ -50,7 +50,7 @@ func main() {
 	}
 	args := os.Args[1:]
 	if len(args) == 0 {
-		args = []string{"open"}
+		args = []string{"desktop"}
 	}
 	cmd := exec.Command(node, append([]string{cli}, args...)...)
 	cmd.Stdin = os.Stdin

@@ -13,7 +13,7 @@ if not exist "%HABIFF_RUME_BUNDLED_NODE%" (
   exit /b 1
 )
 if "%~1"=="" (
-  "%HABIFF_RUME_BUNDLED_NODE%" "%RUME_ROOT%\app\bin\habiff-rume.mjs" open
+  "%HABIFF_RUME_BUNDLED_NODE%" "%RUME_ROOT%\app\bin\habiff-rume.mjs" desktop
 ) else (
   "%HABIFF_RUME_BUNDLED_NODE%" "%RUME_ROOT%\app\bin\habiff-rume.mjs" %*
 )

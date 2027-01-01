@@ -48,8 +48,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Rume"; Filename: "{app}\rume.exe"; Parameters: "open"; WorkingDir: "{app}"; IconFilename: "{app}\rume.ico"
-Name: "{autodesktop}\Rume"; Filename: "{app}\rume.exe"; Parameters: "open"; WorkingDir: "{app}"; IconFilename: "{app}\rume.ico"; Tasks: desktopicon
+Name: "{group}\Rume"; Filename: "{app}\rume.exe"; Parameters: "desktop"; WorkingDir: "{app}"; IconFilename: "{app}\rume.ico"
+Name: "{autodesktop}\Rume"; Filename: "{app}\rume.exe"; Parameters: "desktop"; WorkingDir: "{app}"; IconFilename: "{app}\rume.ico"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}\bin"; Check: NeedsAddPath('{app}\bin'); Flags: preservestringtype
@@ -103,4 +103,4 @@ Filename: "{app}\rume.exe"; Parameters: "setup --no-open"; Description: "Set up 
 Type: filesandordirs; Name: "{app}"
 
 [Messages]
-WelcomeLabel2=This installs Rume and its bundled Node.js runtime. Your room history in %USERPROFILE%\.habiff-rume is not removed during uninstall.
+WelcomeLabel2=This installs Rume and its bundled Node.js runtime. The desktop shortcut opens the native room, not a browser. WebView2 is required and is not skipped. Your room history in %USERPROFILE%\.habiff-rume is not removed during uninstall.

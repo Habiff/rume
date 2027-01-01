@@ -52,7 +52,7 @@ run('tar', ['-xzf', archive, '-C', unpack])
 await cp(join(unpack, `node-v${NODE_VERSION}-linux-${arch}`, 'bin', 'node'), join(appDir, 'runtime', 'node'))
 await cp(join(unpack, `node-v${NODE_VERSION}-linux-${arch}`, 'LICENSE'), join(appDir, 'runtime', 'LICENSE'))
 for (const host of ['linux-webkitgtk-host', 'linux-webkitgtk-host.py']) {
-  await chmod(join(appDir, 'desktop', 'native', host), 0o755)
+  await chmod(join(appDir, 'app', 'desktop', 'native', host), 0o755)
 }
 await cp(join(ROOT, 'scripts', 'packaging', 'unix', 'rume'), join(appDir, 'rume'))
 await chmod(join(appDir, 'rume'), 0o755)

@@ -152,6 +152,7 @@ test('Linux package build tolerates dpkg-only hosts', async () => {
   const build = readFileSync(join(REPO_ROOT, 'scripts', 'packaging', 'build-linux.mjs'), 'utf8')
   const wrapper = readFileSync(join(REPO_ROOT, 'scripts', 'packaging', 'linux-build.mjs'), 'utf8')
   assert.match(build, /if \(formats\.deb\)/)
+  assert.match(build, /join\(appDir, 'app', 'desktop', 'native', host\)/)
   assert.match(build, /if \(formats\.rpm\)/)
   assert.match(build, /python3-gi-cairo/)
   assert.match(build, /gir1\.2-webkit2-4\.1/)

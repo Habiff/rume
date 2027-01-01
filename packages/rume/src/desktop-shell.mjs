@@ -130,6 +130,12 @@ export function createDesktopShell({
   let startedHere = false
   let closing = false
   let serviceHealth = null
+  const closeWaiters = new Set()
+
+  const notifyClosed = () => {
+    for (const resolve of closeWaiters) resolve()
+    closeWaiters.clear()
+  }
 
   const emit = (type, fields = {}) => {
     try {
@@ -224,6 +230,7 @@ export function createDesktopShell({
         webview.onClose(view, () => {
           view = null
           emit('window-closed')
+          notifyClosed()
         })
       }
     }
@@ -264,6 +271,11 @@ export function createDesktopShell({
     }
   }
 
+  function waitForClose() {
+    if (!view) return Promise.resolve()
+    return new Promise(resolve => closeWaiters.add(resolve))
+  }
+
   async function stop() {
     if (closing) return getState()
     closing = true
@@ -280,8 +292,9 @@ export function createDesktopShell({
     config = null
     startedHere = false
     emit('stopped')
+    notifyClosed()
     return getState()
   }
 
-  return { start, show, hide, stop, getState }
+  return { start, show, hide, stop, getState, waitForClose }
 }

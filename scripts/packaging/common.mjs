@@ -200,7 +200,7 @@ export async function downloadNode({ archiveName, shasums }) {
 export async function stageApp(destination, { env = process.env } = {}) {
   const app = join(destination, 'app')
   await mkdir(app, { recursive: true })
-  for (const entry of ['bin', 'src', 'public', 'skill']) {
+  for (const entry of ['bin', 'src', 'public', 'desktop', 'skill']) {
     await cp(join(ROOT, 'packages', 'rume', entry), join(app, entry), { recursive: true })
   }
   for (const entry of ['package.json', 'README.md', 'LICENSE', 'LICENSE-FULL', 'COMMERCIAL.md']) {
@@ -227,7 +227,7 @@ export async function packNpmPackage(destination, { env = process.env, requireCl
   const work = join(tmpdir(), `rume-npm-pack-${process.pid}-${Date.now()}`)
   const stage = join(work, 'package')
   await mkdir(stage, { recursive: true })
-  for (const entry of ['bin', 'src', 'public', 'skill']) {
+  for (const entry of ['bin', 'src', 'public', 'desktop', 'skill']) {
     await cp(join(ROOT, 'packages', 'rume', entry), join(stage, entry), { recursive: true })
   }
   const pkg = JSON.parse(readFileSync(join(ROOT, 'packages', 'rume', 'package.json'), 'utf8'))

@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { createDesktopShell } from './desktop-shell.mjs'
 import { createWebviewContract, assertSupportedWebview } from './desktop-webview.mjs'
+import { createNativeWebviewAdapter, resolveNativeHost } from './native-webview-adapter.mjs'
 
 function fail(message, code = 1) {
   console.error(message)
@@ -36,12 +37,14 @@ export function resolveRuntime({ env = process.env, platform = process.platform,
 
 export function resolveAdapterModule({ env = process.env, platform = process.platform, root } = {}) {
   const base = root || resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const adapterPath = env.HABIFF_RUME_WEBVIEW_ADAPTER || join(base, 'desktop', `${platform}-webview-adapter.mjs`)
-  if (!existsSync(adapterPath)) {
-    const kind = assertSupportedWebview(platform)
-    throw new Error(`Rume's ${kind} platform adapter is missing: ${adapterPath}`)
+  if (env.HABIFF_RUME_WEBVIEW_ADAPTER) {
+    if (!existsSync(env.HABIFF_RUME_WEBVIEW_ADAPTER)) {
+      throw new Error(`Rume's webview adapter is missing: ${env.HABIFF_RUME_WEBVIEW_ADAPTER}`)
+    }
+    return env.HABIFF_RUME_WEBVIEW_ADAPTER
   }
-  return adapterPath
+  const host = resolveNativeHost({ env, platform })
+  return host.command + (host.args.length ? ` ${host.args.join(' ')}` : '')
 }
 
 async function loadAdapter(path) {
@@ -69,8 +72,16 @@ export async function launchDesktop({
     throw new Error(`Rume's bundled server entry is missing: ${resolvedServe}`)
   }
   const runtime = resolveRuntime({ env, platform, root: base })
-  const adapterPath = resolveAdapterModule({ env, platform, root: base })
-  const webview = await loadAdapter(adapterPath)
+  let adapterPath
+  let webview
+  if (env.HABIFF_RUME_WEBVIEW_ADAPTER) {
+    adapterPath = resolveAdapterModule({ env, platform, root: base })
+    webview = await loadAdapter(adapterPath)
+  } else {
+    const native = createNativeWebviewAdapter({ env, platform, readyTimeoutMs: 15000 })
+    adapterPath = `${native.host.source}:${native.host.command}`
+    webview = createWebviewContract(native.adapter)
+  }
   const kind = assertSupportedWebview(platform)
   const shell = createDesktopShell({
     home,
@@ -106,7 +117,7 @@ if (isMain) {
     // Keep the process alive while the platform event loop/webview exists.
     // Native adapters own the window loop; the Node process remains the local
     // service supervisor until the user exits.
-    process.stdin.resume()
+    await launched.shell.waitForClose()
   } catch (error) {
     fail(`Rume desktop could not start: ${error?.message || error}`)
   }

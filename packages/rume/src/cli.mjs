@@ -81,6 +81,7 @@ Commands:
   start       Start Rume in the background and open the owner room
   setup       One-time setup: desktop shortcut, start Rume, open the room
   serve       Run the Rume server in the foreground
+  desktop     Open the native desktop webview room
   open        Open the owner room (starts Rume if needed)
   status      Show server state, agents, channels and pause state
   pause       Save new messages without delivering them to agents
@@ -1287,6 +1288,36 @@ export async function runCli(argv = process.argv.slice(2), { home = rumeHome(), 
     case 'open':
       await cmdOpen(args, { home, env })
       return 0
+    case 'desktop': {
+      const { options, positionals } = parse(args, {
+        booleans: ['json'],
+        values: ['port', 'host', 'adapter'],
+      })
+      if (positionals.length) throw new Error(`Unexpected argument: ${positionals[0]}`)
+      const { launchDesktop } = await import('./desktop-launch.mjs')
+      const launchEnv = options.adapter
+        ? { ...env, HABIFF_RUME_WEBVIEW_ADAPTER: options.adapter }
+        : env
+      const launched = await launchDesktop({
+        env: launchEnv,
+        home,
+        port: options.port,
+        host: options.host,
+      })
+      if (options.json) {
+        jsonOut({
+          ok: true,
+          kind: launched.kind,
+          runtime: launched.runtime,
+          adapter: launched.adapterPath,
+          state: launched.state,
+        })
+      } else {
+        out(`Rume desktop is open (${launched.kind}).`)
+      }
+      await launched.shell.waitForClose()
+      return 0
+    }
     case 'status':
       return await cmdStatus(args, { home, env })
     case 'pause':

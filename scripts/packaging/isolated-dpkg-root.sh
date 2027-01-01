@@ -11,23 +11,27 @@ case "$root" in
   *) echo "disposable root must be absolute" >&2; exit 2 ;;
 esac
 test -f "$deb"
-mkdir -p "$root/var/lib/dpkg" "$root/var/lib/apt/lists/partial" "$root/etc/apt"
+mkdir -p "$root/var/lib/dpkg" "$root/var/lib/apt/lists/partial" "$root/var/cache/apt/archives/partial" "$root/etc/apt/apt.conf.d" "$root/usr"
 touch "$root/var/lib/dpkg/status"
 if [ ! -s "$root/etc/apt/sources.list" ]; then
-  printf '%s\n' 'deb http://deb.debian.org/debian trixie main' > "$root/etc/apt/sources.list"
+  . /etc/os-release
+  printf 'deb http://archive.ubuntu.com/ubuntu %s main universe\ndeb http://archive.ubuntu.com/ubuntu %s-updates main universe\n' "$VERSION_CODENAME" "$VERSION_CODENAME" > "$root/etc/apt/sources.list"
 fi
-# Download declared dependencies into the disposable root. Do not install them on the host.
-depends=$(dpkg-deb -f "$deb" Depends | tr ',' '\n' | sed 's/([^)]*)//g; s/|.*//; s/^ *//; s/ *$//' | awk 'NF && $1 !~ /^(libc6|libstdc\+\+6)$/')
-download=$root/incoming
-mkdir -p "$download"
-(
-  cd "$download"
-  apt-get download $depends
-)
-find "$download" -name '*.deb' -type f -print > "$root/incoming.list"
-while IFS= read -r pkg; do
-  dpkg --root="$root" --admindir="$root/var/lib/dpkg" --force-not-root -i "$pkg"
-done < "$root/incoming.list"
+depends=$(dpkg-deb -f "$deb" Depends | tr ',' '\n' | sed 's/([^)]*)//g; s/|.*//; s/^ *//; s/ *$//' | awk 'NF')
+apt-get \
+  -o "Dir=$root" \
+  -o "Dir::State::status=$root/var/lib/dpkg/status" \
+  -o "Dir::Cache=$root/var/cache/apt" \
+  -o "Dir::Etc=$root/etc/apt" \
+  -o "Dir::State::lists=$root/var/lib/apt/lists" \
+  update
+apt-get \
+  -o "Dir=$root" \
+  -o "Dir::State::status=$root/var/lib/dpkg/status" \
+  -o "Dir::Cache=$root/var/cache/apt" \
+  -o "Dir::Etc=$root/etc/apt" \
+  -o "Dir::State::lists=$root/var/lib/apt/lists" \
+  install -y --no-install-recommends $depends
 dpkg --root="$root" --admindir="$root/var/lib/dpkg" --force-not-root -i "$deb"
 test -x "$root/usr/bin/habiff-rume"
 echo "ISOLATED_DPKG_CONFIGURED=$root"

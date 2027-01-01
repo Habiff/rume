@@ -56,6 +56,7 @@ const STATIC_FILES = {
   '/': { file: 'index.html', type: 'text/html; charset=utf-8', csp: true, cache: 'no-store' },
   '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8', csp: true, cache: 'no-store' },
   '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+  '/delivery-status.js': { file: 'delivery-status.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
   '/delivery.js': { file: 'delivery.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
   '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', cache: 'no-cache' },
   '/favicon.svg': { file: 'favicon.svg', type: 'image/svg+xml', cache: 'public, max-age=3600' },

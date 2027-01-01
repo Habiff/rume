@@ -13,9 +13,15 @@ esac
 test -f "$deb"
 mkdir -p "$root/var/lib/dpkg" "$root/var/lib/apt/lists/partial" "$root/var/cache/apt/archives/partial" "$root/etc/apt/apt.conf.d" "$root/usr"
 touch "$root/var/lib/dpkg/status"
-if [ ! -s "$root/etc/apt/sources.list" ]; then
-  . /etc/os-release
-  printf 'deb http://archive.ubuntu.com/ubuntu %s main universe\ndeb http://archive.ubuntu.com/ubuntu %s-updates main universe\n' "$VERSION_CODENAME" "$VERSION_CODENAME" > "$root/etc/apt/sources.list"
+if [ -s /etc/apt/sources.list ]; then
+  cp /etc/apt/sources.list "$root/etc/apt/sources.list"
+fi
+mkdir -p "$root/etc/apt/trusted.gpg.d"
+if [ -d /usr/share/keyrings ]; then
+  cp /usr/share/keyrings/*archive*.gpg "$root/etc/apt/trusted.gpg.d/" 2>/dev/null || true
+fi
+if [ -f /etc/apt/trusted.gpg ]; then
+  cp /etc/apt/trusted.gpg "$root/etc/apt/trusted.gpg"
 fi
 depends=$(dpkg-deb -f "$deb" Depends | tr ',' '\n' | sed 's/([^)]*)//g; s/|.*//; s/^ *//; s/ *$//' | awk 'NF')
 apt-get \

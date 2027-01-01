@@ -242,7 +242,7 @@ export function createDesktopShell({
     if (closing) throw new DesktopShellError('The desktop shell is closed.', 'closed')
     if (!config) await ensureService()
     if (!view) {
-      view = webview.create({ title: 'Rume — owner room' })
+      view = await webview.create({ title: 'Rume — owner room' })
       if (typeof webview.onClose === 'function') {
         webview.onClose(view, () => {
           view = null

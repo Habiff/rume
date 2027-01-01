@@ -26,12 +26,14 @@ function fakeWebview() {
   const state = { created: 0, loaded: [], shown: 0, hidden: 0, closed: 0, handlers: [] }
   return {
     state,
-    create({ title }) {
+    async create({ title }) {
+      await new Promise(resolve => setImmediate(resolve))
       state.created += 1
       state.title = title
       return { id: 'synthetic-webview' }
     },
     async load(view, url) {
+      assert.equal(view.id, 'synthetic-webview')
       state.loaded.push(url)
     },
     async show() { state.shown += 1 },

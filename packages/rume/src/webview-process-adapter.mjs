@@ -124,12 +124,16 @@ export function createProcessWebviewAdapter({
             if (!ready) {
               readyResolve = null
               readyReject = null
+              child?.kill?.('SIGTERM')
               reject(new Error('Native webview host did not become ready.'))
             }
           }, readyTimeoutMs).unref?.()
         })
       }
-      return send('create', options)
+      try { return await send('create', options) } catch (error) {
+        child?.kill?.('SIGTERM')
+        throw error
+      }
     },
     async load(view, url) {
       if (!url || typeof url !== 'string') throw new Error('A webview URL is required.')

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><UseWindowsForms>true</UseWindowsForms>
+    <PublishSingleFile>true</PublishSingleFile><IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile><ApplicationIcon>../rume.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Payload)' != ''"><EmbeddedResource Include="$(Payload)" LogicalName="Rume.zip" /></ItemGroup>
+</Project>

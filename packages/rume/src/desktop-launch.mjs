@@ -98,7 +98,11 @@ export async function launchDesktop({
       }
     },
   })
-  const state = await shell.start()
+  let state
+  try { state = await shell.start() } catch (error) {
+    await shell.stop()
+    throw error
+  }
   return { shell, state, kind, runtime, adapterPath }
 }
 

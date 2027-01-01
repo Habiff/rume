@@ -47,10 +47,10 @@ function spawnDesktop(home, port, label) {
     NO_COLOR: '1',
   }
   for (const key of ['NODE_TEST_CONTEXT', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE', 'NODE_UNIQUE_ID']) delete env[key]
-  const child = spawn(NODE, [CLI, 'desktop', '--port', String(port)], {
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const installedBin = process.env.HABIFF_RUME_BIN
+  const child = installedBin
+    ? spawn(installedBin, ['desktop', '--port', String(port)], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawn(NODE, [CLI, 'desktop', '--port', String(port)], { env, stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = ''
   let stderr = ''
   child.stdout.on('data', chunk => { stdout += chunk.toString('utf8') })

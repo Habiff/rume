@@ -34,7 +34,10 @@ test('consumer sees plain-language delivery from the actual owner room', async (
     assert.equal(sent.deliveries.length, 1)
     assert.equal(sent.deliveries[0].state, 'queued')
     assert.deepEqual(deliveryStatusForOwner(sent.deliveries[0]), {
-      state: 'Waiting for assistant', delivered: false,
+      state: 'Waiting for assistant', delivered: false, reconnect: false,
+    })
+    assert.deepEqual(deliveryStatusForOwner({ ...sent.deliveries[0], recipientOnline: false }), {
+      state: 'Waiting — assistant offline', delivered: false, reconnect: true,
     })
     const inbox = await call('GET', '/api/inbox?agent=helper&wait=0', undefined, AGENT_KEY)
     assert.equal(inbox.count, 1)
@@ -45,11 +48,16 @@ test('consumer sees plain-language delivery from the actual owner room', async (
     assert.deepEqual(deliveryStatusForOwner(stored), {
       state: 'Delivered to assistant', delivered: true,
     })
+    assert.deepEqual(deliveryStatusForOwner({ ...stored, recipientOnline: false }), {
+      state: 'Delivered to assistant', delivered: true,
+    })
     assert.equal(JSON.stringify(deliveryStatusForOwner(stored)).includes('private project'), false)
     const helper = await (await fetch(server.url + '/delivery-status.js')).text()
     assert.match(helper, /function deliveryStatusForOwner/)
     const ui = await (await fetch(server.url + '/app.js')).text()
-    assert.match(ui, /deliveryStatusForOwner\(delivery\)/)
+    assert.match(ui, /deliveryStatusForOwner\(\{/)
+    assert.match(ui, /recipientOnline: recipient \? recipient\.online : null/)
+    assert.match(ui, /label\.reconnect/)
     assert.match(ui, /label\.state/)
     assert.doesNotMatch(ui.match(/function renderReceipt\(delivery\) \{[\s\S]*?\n\}/)?.[0] || '', /delivery\.reason/)
     const index = await (await fetch(server.url + '/')).text()

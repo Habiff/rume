@@ -3,7 +3,12 @@
   function deliveryStatusForOwner(input = {}) {
     const state = String(input.state || 'queued')
     const reason = String(input.reason || '')
-    if (state === 'queued') return { state: 'Waiting for assistant', delivered: false }
+    if (state === 'queued') {
+      if (input.recipientOnline === false) {
+        return { state: 'Waiting — assistant offline', delivered: false, reconnect: true }
+      }
+      return { state: 'Waiting for assistant', delivered: false, reconnect: false }
+    }
     if (state === 'delivered') return { state: 'Delivered to assistant', delivered: true }
     if (state === 'cancelled') {
       return { state: reason === 'thread-resolved' ? 'Resolved' : 'Cancelled', delivered: false }

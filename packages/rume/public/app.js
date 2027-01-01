@@ -938,15 +938,27 @@ function renderMentionText(text) {
 
 function renderReceipt(delivery) {
   const st = delivery.state || 'queued'
-  const label = deliveryStatusForOwner(delivery)
+  const recipient = agentByName(delivery.recipient)
+  const label = deliveryStatusForOwner({
+    ...delivery,
+    recipientOnline: recipient ? recipient.online : null,
+  })
   const parts = [label.state]
+  if (label.reconnect) parts.push('Open Add agent to reconnect this assistant.')
   if (delivery.createdAt) parts.push(`Queued ${fmtFull(delivery.createdAt)}`)
   if (delivery.deliveredAt) parts.push(`Delivered ${fmtFull(delivery.deliveredAt)}`)
   return el(
     'span',
-    { class: `receipt state-${st}`, title: parts.join(' · ') },
+    { class: `receipt state-${st}${label.reconnect ? ' is-offline' : ''}`, title: parts.join(' · ') },
     el('span', { class: `dot ${st}` }),
     `@${delivery.recipient} ${label.state}`,
+    label.reconnect
+      ? el(
+          'button',
+          { type: 'button', class: 'receipt-reconnect', onclick: () => openConnectModal() },
+          'Reconnect',
+        )
+      : null,
   )
 }
 

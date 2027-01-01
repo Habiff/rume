@@ -1360,6 +1360,21 @@ code {
   margin-top: 8px;
 }
 
+.receipt-reconnect {
+  margin-left: 0.45rem;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.receipt-reconnect:hover,
+.receipt-reconnect:focus-visible {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
 .receipt-row {
   display: inline-flex;
   flex-wrap: wrap;

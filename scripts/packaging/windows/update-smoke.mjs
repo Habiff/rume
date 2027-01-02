@@ -46,8 +46,10 @@ const start=async()=>{
 }
 const stop=async()=>{
  if(!service)return
+ if(service.exitCode!==null){service=undefined;return}
  const exited=once(service,'exit')
- service.kill('SIGTERM')
+ const {cmdStop}=await load('cli')
+ await cmdStop(['--json'],{home,env})
  await Promise.race([exited,delay(10000).then(()=>{throw new Error('installed server did not stop')})])
  service=undefined
 }

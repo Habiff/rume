@@ -859,7 +859,7 @@ async function cmdExport(argv, { home, env = process.env } = {}) {
   }
 }
 
-async function cmdStop(argv, { home } = {}) {
+export async function cmdStop(argv, { home } = {}) {
   const { options, positionals } = parse(argv, { booleans: ['json'] })
   if (positionals.length) throw new Error(`Unexpected argument: ${positionals[0]}`)
   const config = loadConfig(home)

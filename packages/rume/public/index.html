@@ -196,6 +196,21 @@
               <p id="channel-topic-text" class="chat-topic"></p>
             </div>
             <button id="practice-open" class="btn" type="button">Open practice inbox</button>
+            <button id="connector-open" class="btn" type="button">Connect Agent Mail</button>
+            <dialog id="connector" aria-labelledby="connector-title">
+              <button id="connector-close" class="btn">Back to room</button>
+              <h2 id="connector-title">Agent Mail connection</h2>
+              <p id="connector-description">Read-only mailbox check. No message bodies are requested and nothing is marked read. No send or wake.</p>
+              <p id="connector-service" role="status">Loading service…</p>
+              <form id="connector-form">
+                <label>Agent Mail identity<input id="connector-identity" autocomplete="off" maxlength="64" required placeholder="e.g. rakazo-rume"></label>
+                <label>Authorization<input id="connector-token" type="password" autocomplete="off" required maxlength="2048"></label>
+                <p>Authorization is used for this check and cleared. It is not saved in this browser.</p>
+                <button id="connector-check" class="btn-send" type="submit">Check read-only access</button>
+              </form>
+              <p id="connector-status" role="status"></p>
+              <div id="connector-result"></div>
+            </dialog>
             <dialog id="practice">
               <button id="practice-close" class="btn">Back to room</button>
               <h2>Practice inbox</h2>

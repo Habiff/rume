@@ -3258,11 +3258,13 @@ code {
 #task-room pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .8rem 0; }
 #task-room button { margin-right: .5rem; }
 
-#practice { margin:auto; width:min(460px,94vw); padding:22px; border:1px solid var(--hair); border-radius:16px; color:var(--bone); background:var(--panel); white-space:normal }
+#practice, #connector { margin:auto; width:min(460px,94vw); padding:22px; border:1px solid var(--hair); border-radius:16px; color:var(--bone); background:var(--panel); white-space:normal }
 #practice::backdrop { background:#000a }
-#practice p { margin:12px 0; overflow-wrap:anywhere }
-#practice-close { float:right }
+#practice p, #connector p { margin:12px 0; overflow-wrap:anywhere }
+#practice-close, #connector-close { float:right }
 #practice-status { color:var(--solar-300) }
-#practice-log { max-height:32vh; overflow:auto }
+#practice-log, #connector-result { max-height:32vh; overflow:auto }
+#connector label { display:grid; gap:6px; margin:12px 0 }
+#connector input { padding:10px; max-width:100%; }
 #practice-form { display:flex; gap:8px; margin-top:14px }
 #practice-input { min-width:0; flex:1; padding:10px; background:var(--void); color:var(--bone); border:1px solid var(--steel); border-radius:8px }

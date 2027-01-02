@@ -425,7 +425,7 @@ class ApiError extends Error {
   }
 }
 
-async function api(path, { method = 'GET', body, raw = false } = {}) {
+async function api(path, { method = 'GET', body, raw = false, signal } = {}) {
   const headers = { Accept: raw ? '*/*' : 'application/json', 'X-Rume-Client': 'owner-room' }
   if (API.token) headers.Authorization = `Bearer ${API.token}`
   let payload
@@ -435,7 +435,7 @@ async function api(path, { method = 'GET', body, raw = false } = {}) {
   }
   let res
   try {
-    res = await fetch(path, { method, headers, body: payload, cache: 'no-store' })
+    res = await fetch(path, { method, headers, body: payload, cache: 'no-store', signal })
   } catch {
     throw new ApiError('Cannot reach Rume. Is the local server still running?', 0, 'network')
   }
@@ -3395,3 +3395,89 @@ function setupPractice() {
   }
 }
 setupPractice()
+
+
+// Real MCP service check. The authorization lives only in this password field
+// and the single request body; it is never added to room state or storage.
+function setupConnector() {
+  const dialog = $('connector'), form = $('connector-form'), identity = $('connector-identity')
+  const token = $('connector-token'), status = $('connector-status'), result = $('connector-result')
+  const service = $('connector-service'), check = $('connector-check')
+  let endpoint = '', projectKey = '', busy = false, aborter = null, generation = 0, busyAttempt = 0
+  function render(busyState, message='', receipt=null) {
+    identity.disabled = token.disabled = check.disabled = busyState
+    check.textContent = busyState ? 'Checking…' : 'Check read-only access'
+    if (message) status.textContent = message
+    if (!receipt) return
+    result.replaceChildren()
+    const heading = document.createElement('p')
+    heading.textContent = `Read-only access verified for ${receipt.identity}.`
+    const detail = document.createElement('p')
+    detail.textContent = `Service: ${receipt.service === 'synthetic' ? 'Synthetic test service' : 'Agent Mail'} · Messages found: ${receipt.mailCount} · Message bodies read: no`
+    const note = document.createElement('p')
+    note.textContent = 'No message was marked read, sent, or dispatched. This check does not establish agent wake.'
+    result.append(heading, detail, note)
+  }
+  async function load() {
+    aborter?.abort()
+    aborter = new AbortController()
+    try {
+      const info = await api('/api/connector', {method:'POST', body:{action:'info'}})
+      endpoint = info.endpoint
+      projectKey = info.projectKey
+      service.textContent = `${info.service === 'synthetic' ? 'Synthetic test service' : 'Agent Mail'} · Read-only · No message bodies or read receipts`
+    } catch (error) {
+      service.textContent = `Could not load connection settings: ${error.message}`
+    }
+  }
+  $('connector-open').onclick = () => { dialog.showModal(); load() }
+  $('connector-close').onclick = () => { abortCurrent(); token.value=''; dialog.close() }
+  dialog.addEventListener('close', () => { aborter?.abort(); generation++; token.value='' })
+  identity.oninput = () => { token.value = ''; generation++; abortCurrent(); result.replaceChildren(); status.textContent = 'Identity changed. Enter authorization and check again.' }
+  function abortCurrent() {
+    aborter?.abort()
+    aborter = null
+    busy = false
+    busyAttempt++
+    identity.disabled = token.disabled = check.disabled = false
+    check.textContent = 'Check read-only access'
+  }
+  form.onsubmit = async event => {
+    event.preventDefault()
+    if (busy || !identity.value.trim() || !token.value) return
+    const attempt = ++generation
+    busy = true
+    busyAttempt = attempt
+    aborter?.abort()
+    aborter = null
+    abortCurrent()
+    busy = true
+    busyAttempt = attempt
+    aborter = new AbortController()
+    const timer = setTimeout(() => aborter.abort(), 12000)
+    render(true, 'Contacting the selected service…')
+    const chosen = identity.value.trim()
+    const secret = token.value
+    try {
+      const receipt = await api('/api/connector', {method:'POST', signal:aborter.signal, body:{
+        action:'check', endpoint, projectKey, token:secret, identity:chosen, agent:chosen,
+      }})
+      token.value = ''
+      if (identity.value.trim() !== chosen) {
+        render(false, 'Identity changed during the check. No result was used.')
+        return
+      }
+      render(false, '', receipt)
+    } catch (error) {
+      if (attempt !== generation) return
+      token.value = ''
+      const message = aborter?.signal.aborted ? 'Connection timed out or was cancelled. Check the service and try again.' : `${error.message} No message was read or marked read.`
+      render(false, message)
+    } finally {
+      if (attempt !== generation || attempt !== busyAttempt) return
+      busy = false
+      render(false)
+    }
+  }
+}
+setupConnector()

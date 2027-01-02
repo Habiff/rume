@@ -1,4 +1,5 @@
 import { saveInbox } from './practice-inbox.mjs'
+import { createFleetConnector, FleetConnectorError, AGENT_MAIL_ENDPOINT, AGENT_MAIL_PROJECT } from './fleet-connector.mjs'
 import { taskRequest } from './task-api.mjs'
 import { createHarness, HARNESS_CONTRACT_VERSION } from './harness.mjs'
 // Rume HTTP server: owner API, agent API, SSE stream, and static owner room.
@@ -707,6 +708,62 @@ export async function startRumeServer(options = {}) {
     }
 
     switch (path) {
+      case '/api/connector': {
+        requireOwner()
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const body = await readJsonBody(req)
+        const {action, endpoint, token, identity, agent, projectKey} = body
+        if (JSON.stringify(body).length > 8192) throw new RumeError('Connector request is too large.', 413, 'body-too-large')
+        if (!['check','info'].includes(action)) throw new RumeError('Unknown connector action.', 400, 'invalid-action')
+        const configuredSynthetic = options.fleetConnector?.syntheticOrigin
+        let syntheticOrigin = ''
+        if (configuredSynthetic) {
+          // Test-only origin is fixed server-side; browser cannot supply it.
+          const local = new URL(configuredSynthetic)
+          if (local.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(local.hostname) || !/^\/mcp\/?$/.test(local.pathname))
+            throw new RumeError('Synthetic MCP fixture must be loopback /mcp.', 500, 'invalid-fixture')
+          if (env.RUME_REQUIRE_FIXTURE !== '1' || !isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) throw new RumeError('Synthetic connector requires the local QA fixture.', 403, 'fixture-only')
+          syntheticOrigin = local.href
+        }
+        const service = syntheticOrigin ? 'synthetic' : 'agent-mail'
+        if (action === 'check' && service === 'agent-mail' && options.fleetConnector?.fetchImpl) throw new RumeError('The QA fetch override is only for the synthetic connector.', 403, 'fixture-only')
+        if (action === 'info') {
+          return sendJson(res, 200, {service, endpoint: syntheticOrigin || AGENT_MAIL_ENDPOINT, projectKey: AGENT_MAIL_PROJECT, requiresAuthorization: true, messageBodiesRead: false, readOnly: true})
+        }
+        if (typeof token !== 'string' || !token || token.length > 2048) throw new RumeError('Enter authorization for the selected service.', 401, 'auth-required')
+        if (typeof endpoint !== 'string' || endpoint !== (syntheticOrigin || AGENT_MAIL_ENDPOINT)) throw new RumeError('Select the approved service endpoint.', 403, 'endpoint-not-allowed')
+        if (typeof identity !== 'string' || !identity || identity !== agent) throw new RumeError('Select the exact Agent Mail identity you are authorized to read.', 403, 'identity-mismatch')
+        try {
+          const controller = new AbortController()
+          const timeoutMs = options.fleetConnector?.timeoutMs
+          const timeout = setTimeout(() => controller.abort(), typeof timeoutMs === 'number' ? Math.min(30000, Math.max(100, timeoutMs)) : 10000)
+          res.on('close', () => {
+            if (!res.writableEnded) controller.abort()
+          })
+          let connector
+          try {
+            connector = await createFleetConnector({
+              endpoint,
+              token,
+              identity,
+              agent,
+              syntheticOrigin,
+              fetchImpl: options.fleetConnector?.fetchImpl || fetch,
+              timeoutMs: options.fleetConnector?.timeoutMs,
+              signal: controller.signal,
+            })
+          } finally {
+            clearTimeout(timeout)
+          }
+          const result = await connector.checkInbox(projectKey || AGENT_MAIL_PROJECT)
+          logger(`Connector check ${result.ok ? 'ok' : 'failed'} for ${identity.replace(/[^A-Za-z0-9_-]/g,'')}`)
+          // The response deliberately contains counts only, never message content or credentials.
+          return sendJson(res, 200, result)
+        } catch (error) {
+          if (error instanceof FleetConnectorError) throw new RumeError(error.message, error.status, error.code)
+          throw new RumeError('Connector check failed.', 502, 'connector-failed')
+        }
+      }
       case '/api/practice': {
         requireOwner()
         if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {

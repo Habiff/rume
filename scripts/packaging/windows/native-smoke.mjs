@@ -14,6 +14,22 @@ const trap=join(work,'not-preview')
 mkdirSync(trap); writeFileSync(join(trap,'sentinel'),'untouched')
 writeFileSync(join(work,'.rume-qa'),'synthetic')
 const opts={cwd:work,env:{...process.env,HABIFF_RUME_HOME:trap,RUME_REQUIRE_FIXTURE:'1'},timeout:120000}
+const fixturePath=join(work,'fleet-connector-fixture.mjs')
+const serverUrl=pathToFileURL(join(stage,'app','src','server.mjs')).href
+writeFileSync(fixturePath, `import { startRumeServer } from '${serverUrl}'
+const fetchImpl = async (url, init) => {
+  const body = JSON.parse(init.body)
+  const headers = {'content-type':'application/json'}
+  if (body.method === 'notifications/initialized') return new Response(null,{status:202,headers})
+  const {id,method}=body
+  const result=method==='initialize'?{protocolVersion:'2025-06-18',capabilities:{}}:
+    method==='tools/list'?{tools:[{name:'fetch_inbox'}]}:
+    method==='tools/call'?{content:[{type:'text',text:JSON.stringify({messages:[{id:1,body:'must not display'}],unread_count:1})}]}:{}
+  return new Response(JSON.stringify({jsonrpc:'2.0',id,result}),{status:200,headers})
+}
+await startRumeServer({home:process.argv[2],host:'127.0.0.1',port:0,ownerToken:process.argv[3],agentKey:process.argv[4],wake:false,updateCheck:false,env:{RUME_REQUIRE_FIXTURE:'1'},fleetConnector:{syntheticOrigin:'http://127.0.0.1:18765/mcp/',fetchImpl}})
+`)
+const qaEnv = phase => phase==='resume' ? {...opts.env, NODE_OPTIONS:'--import='+pathToFileURL(fixturePath).href} : opts.env
 const active=()=>readFileSync(join(root,'current.txt'),'utf8')
 const version=()=>JSON.parse(readFileSync(join(active(),'app','package.json'))).version
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
@@ -66,7 +82,7 @@ const agent=new RumeClient(cfg)
 let queuedId, savedPickup
 for(const phase of ['send','reply','resume']) {
   writeFileSync(join(work,'phase'),phase)
-  const child=spawn(join(active(),'Rume.exe'),['--test-room'],{...opts,stdio:'ignore'})
+  const child=spawn(join(active(),'Rume.exe'),['--test-room'],{...opts,env:qaEnv(phase),stdio:'ignore'})
   const done=once(child,'exit')
   if(phase==='reply') {
     let ready=false

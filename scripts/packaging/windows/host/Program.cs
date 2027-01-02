@@ -25,6 +25,10 @@ static class Program {
                 foreach (var type in new[]{"mousePressed","mouseReleased"})
                     await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new {type,x=xy[0],y=xy[1],button="left",clickCount=1}));
             }
+            async Task Type(string selector,string text) {
+                var target = await view.ExecuteScriptAsync($"(()=>{{const el=document.querySelector({System.Text.Json.JsonSerializer.Serialize(selector)}); if(!el) return false; el.value={System.Text.Json.JsonSerializer.Serialize(text)}; el.dispatchEvent(new Event('input',{{bubbles:true}})); return true}})()");
+                if (target != "true") throw new IOException();
+            }
             async Task Send(string field,string button,string text) {
                 await Click(field);
                 await Wait($"document.activeElement===document.querySelector('{field}')");
@@ -68,6 +72,12 @@ static class Program {
                     if (cycle==0) await Click("#practice-toggle");
                 }
                 await Click("#practice-close");
+                await Click("#connector-open");
+                await Wait("document.querySelector('#connector-service').innerText.includes('Synthetic test service')");
+                await Type("#connector-identity","rakazo-rume");
+                await Type("#connector-token","synthetic-token");
+                await Click("#connector-check");
+                await Wait("document.querySelector('#connector-result').innerText.includes('Read-only access verified') && document.querySelector('#connector-token').value === ''");
             } else throw new IOException();
             File.WriteAllText(Path.Combine(qa,phase+".ok"),"visible");
         } catch(Exception e) { File.WriteAllText(Path.Combine(qa,"ui-error"),e.GetType().Name); }

@@ -3432,7 +3432,7 @@ function setupConnector() {
   }
   $('connector-open').onclick = () => { dialog.showModal(); load() }
   $('connector-close').onclick = () => { abortCurrent(); token.value=''; dialog.close() }
-  dialog.addEventListener('close', () => { aborter?.abort(); generation++; token.value='' })
+  dialog.addEventListener('close', () => { aborter?.abort(); generation++; token.value=''; result.replaceChildren(); status.textContent='Authorization is needed for each new read-only check.' })
   identity.oninput = () => { token.value = ''; generation++; abortCurrent(); result.replaceChildren(); status.textContent = 'Identity changed. Enter authorization and check again.' }
   function abortCurrent() {
     aborter?.abort()

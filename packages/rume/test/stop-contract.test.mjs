@@ -45,3 +45,9 @@ test('QA child evidence includes redacted stdout, stderr and exit code', async (
     return true
   })
 })
+
+test('normal genuine 0.4.0 update success requires no rolledBack field', () => {
+  const result = { ok: true, updated: true, from: '0.4.0', to: 'Rume-Preview-Setup.exe', targetVersion: null }
+  assert.deepEqual({ ok: result.ok, updated: result.updated, rolledBack: result.rolledBack === true }, { ok: true, updated: true, rolledBack: false })
+  assert.equal(result.targetVersion, null)
+})

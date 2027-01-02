@@ -39,6 +39,10 @@ test('installed updater smoke uses exact prior source, real CLI health and docto
  assert.match(previous,/assert.equal\(process.platform,'win32'/)
  assert.ok(build.includes('previous-fixture.mjs'))
  assert.ok(build.includes('update-smoke.mjs'))
+ assert.match(smoke,/startQaLoopback\(work\)/)
+ assert.match(smoke,/startQaLoopback/)
+ assert.match(read('qa-loopback.mjs'),/agent-mail-origin/)
+ assert.match(smoke,/await fixture.close\(\)/)
  assert.ok(!build.includes('qa-doctor.mjs'))
 })
 

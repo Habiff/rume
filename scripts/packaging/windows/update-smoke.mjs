@@ -8,9 +8,11 @@ import {once} from 'node:events'
 import {pathToFileURL} from 'node:url'
 import assert from 'node:assert/strict'
 import {DIST,ROOT} from '../common.mjs'
+import {startQaLoopback} from './qa-loopback.mjs'
 
 const work=mkdtempSync(join(tmpdir(),'RumeQA-'))
 writeFileSync(join(work,'.rume-qa'),'synthetic')
+const fixture=await startQaLoopback(work)
 const root=join(work,'Programs','RumePreview'),home=join(work,'RumePreview','data')
 const env={...process.env,HABIFF_RUME_HOME:home,HABIFF_RUME_HOST:'127.0.0.1',RUME_REQUIRE_FIXTURE:'1',HABIFF_RUME_QA:work,HABIFF_RUME_PROFILE:join(work,'RumePreview'),HABIFF_RUME_UPDATE_CHECK:'0',CI:'true'}
 const active=()=>readFileSync(join(root,'current.txt'),'utf8')
@@ -31,6 +33,8 @@ let client
 const cfg=()=>JSON.parse(readFileSync(join(home,'config.json'),'utf8'))
 const start=async()=>{
  assert.equal(service,undefined)
+ const {resolveQaConnector}=await load('qa-mode')
+ assert.equal(resolveQaConnector(env,{home,profile:env.HABIFF_RUME_PROFILE}).syntheticOrigin,fixture.origin)
  service=spawn(runtime(),[join(active(),'app','src','serve.mjs'),'--host','127.0.0.1','--port',String(cfg().port)],{cwd:work,env,stdio:['ignore','pipe','pipe']})
  let stdout='',stderr=''
  service.stdout.on('data',c=>stdout+=c)
@@ -86,8 +90,9 @@ try{
  assert.equal((await client.search({query:'update keeps data'})).results[0].id,saved.messageId)
  assert.deepEqual({ownerToken:cfg().ownerToken,agentKey:cfg().agentKey,url:cfg().url},{ownerToken:saved.ownerToken,agentKey:saved.agentKey,url:saved.url})
  console.log('PASS forced target doctor failure restores 0.4.0, health reconnect and same data')
- writeFileSync(join(work,'update-receipt.json'),JSON.stringify({updated:result,rollback:rolled,finalVersion:'0.4.0',currentInstaller:expectedCurrent,previousInstaller:expectedPrevious},null,2))
+ writeFileSync(join(work,'update-receipt.json'),JSON.stringify({updated:result,rollback:rolled,finalVersion:'0.4.0',currentInstaller:expectedCurrent,previousInstaller:expectedPrevious,syntheticOriginProvisioned:true,qaOutsideInstalledApps:true},null,2))
  await stop()
 }finally{
  await stop()
+ await fixture.close()
 }

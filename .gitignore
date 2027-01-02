@@ -31,3 +31,5 @@ scripts/packaging/icon-work/
 # .NET build output for native packaging
 scripts/packaging/windows/setup/bin/
 scripts/packaging/windows/setup/obj/
+scripts/packaging/windows/stable-launcher/bin/
+scripts/packaging/windows/stable-launcher/obj/

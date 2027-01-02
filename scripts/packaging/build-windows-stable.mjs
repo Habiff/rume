@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DIST, NODE_VERSION, ROOT, downloadNode, loadNodeShasums, packageVersion, run, sourceState, stageApp } from './common.mjs'
+import { DIST, NODE_VERSION, ROOT, downloadNode, findInnoSetup, loadNodeShasums, packageVersion, requireCommand, requireFile, run, sourceState, stageApp } from './common.mjs'
 import { assertCustomerPayload } from './windows/payload-guard.mjs'
 
 export const STABLE_APP_ID = '{8C5C39E5-F548-4A4A-86E6-F0C65B0A3D11}'
@@ -40,12 +40,25 @@ export async function buildStableWindows() {
   await cp(join(ROOT, 'scripts', 'packaging', 'windows', 'rume.cmd'), join(stage, 'bin', 'habiff-rume.cmd'))
   await cp(join(ROOT, 'scripts', 'packaging', 'windows', 'rume-root.cmd'), join(stage, 'rume.cmd'))
   await cp(join(ROOT, 'scripts', 'packaging', 'windows', 'rume.ico'), join(stage, 'rume.ico'))
-  const goSource = join(ROOT, 'scripts', 'packaging', 'windows', 'launcher.go')
-  const goEnv = { ...process.env, GOOS: 'windows', GOARCH: 'amd64', CGO_ENABLED: '0' }
-  run('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', join(stage, 'bin', 'habiff-rume.exe'), goSource], { env: goEnv })
-  run('go', ['build', '-trimpath', '-ldflags', '-s -w -H=windowsgui', '-o', join(stage, 'rume.exe'), goSource], { env: goEnv })
+  // The private runner has a verified .NET SDK but no verified Go toolchain.
+  // Public 0.2.0 used setup-go on GitHub-hosted runners; building the same
+  // launcher contract through the verified .NET SDK avoids that dependency.
+  // Fail early with the real errno/tool path instead of `exited with null`.
+  const iscc = findInnoSetup()
+  requireCommand('dotnet', { purpose: 'the native WebView2 host and stable launcher', installHint: 'Install the .NET 8 SDK on this runner.' })
+  requireCommand(process.execPath, { purpose: 'the packaging scripts' })
+  requireCommand('tar', { purpose: 'extracting the bundled Node.js runtime' })
+  requireFile(iscc, { purpose: 'the stable Windows installer', installHint: 'Install Inno Setup 6 or set ISCC to its ISCC.exe path.' })
+  const launcherProject = join(ROOT, 'scripts', 'packaging', 'windows', 'stable-launcher')
+  const publishLauncher = (outputType, destination) => {
+    const out = join(work, `launcher-${outputType.toLowerCase()}`)
+    run('dotnet', ['publish', launcherProject, '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', out, `-p:LauncherOutputType=${outputType}`])
+    return cp(join(out, 'StableLauncher.exe'), destination)
+  }
+  await mkdir(join(stage, 'bin'), { recursive: true })
+  await publishLauncher('Exe', join(stage, 'bin', 'habiff-rume.exe'))
+  await publishLauncher('WinExe', join(stage, 'rume.exe'))
   await writeFile(join(stage, 'INSTALL-README.txt'), `Rume ${version}\r\n\r\nOpen Rume from the Start Menu or run: rume desktop\r\nCommand line: habiff-rume --help\r\n\r\nPersonal and noncommercial use is free under PolyForm Noncommercial 1.0.0.\r\nCommercial use requires a separate license: victor@habiff.si\r\n`)
-  const iscc = process.env.ISCC || join(process.env.LOCALAPPDATA || join(process.env.USERPROFILE || '', 'AppData', 'Local'), 'Programs', 'Inno Setup 6', 'ISCC.exe')
   const outputDir = join(work, 'output')
   await mkdir(outputDir, { recursive: true })
   run(iscc, ['/Qp', `/DMyAppVersion=${version}`, `/DStageDir=${stage}`, `/DOutputDir=${outputDir}`, join(ROOT, 'scripts', 'packaging', 'windows', 'rume-stable.iss')])

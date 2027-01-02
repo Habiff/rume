@@ -5,7 +5,7 @@ import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
 import { chmod, copyFile, cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pipeline } from 'node:stream/promises'
 import { spawnSync } from 'node:child_process'
@@ -256,13 +256,52 @@ export async function writeExecutable(path, content) {
   await makeExecutable(path)
 }
 
-export function commandAvailable(command) {
-  const result = globalThis.process.getBuiltinModule('node:child_process').spawnSync(command, ['--version'], {
+export function commandInfo(command, args = ['--version'], options = {}) {
+  const result = globalThis.process.getBuiltinModule('node:child_process').spawnSync(command, args, {
     cwd: ROOT,
     stdio: 'ignore',
     windowsHide: true,
+    ...options,
   })
-  return !result.error && result.status === 0
+  return {
+    ok: !result.error && result.status === 0,
+    status: result.status,
+    signal: result.signal,
+    error: result.error
+      ? {
+          code: result.error.code || 'UNKNOWN',
+          errno: result.error.errno,
+          syscall: result.error.syscall,
+          path: result.error.path || command,
+          message: result.error.message,
+        }
+      : null,
+  }
+}
+
+export function commandAvailable(command) {
+  return commandInfo(command).ok
+}
+
+export function requireCommand(command, { purpose = '', installHint = '' } = {}) {
+  const info = commandInfo(command)
+  if (info.ok) return info
+  const reason = info.error
+    ? `${info.error.code || 'UNKNOWN'}${info.error.syscall ? ` (${info.error.syscall})` : ''}: ${info.error.message}`
+    : `exited with ${info.status ?? info.signal ?? 'unknown status'}`
+  throw new Error(
+    `Required build tool "${command}" is unavailable${purpose ? ` for ${purpose}` : ''}: ${reason}.`
+    + (installHint ? ` ${installHint}` : ''),
+  )
+}
+
+export function requireFile(path, { purpose = '', installHint = '' } = {}) {
+  const { existsSync, statSync } = globalThis.process.getBuiltinModule('node:fs')
+  if (existsSync(path) && statSync(path).isFile()) return path
+  throw new Error(
+    `Required build tool is missing${purpose ? ` for ${purpose}` : ''}: ${path}.`
+    + (installHint ? ` ${installHint}` : ''),
+  )
 }
 
 export function run(command, args, options = {}) {
@@ -271,7 +310,32 @@ export function run(command, args, options = {}) {
     stdio: 'inherit',
     ...options,
   })
+  if (result.error) {
+    const error = result.error
+    const detail = [
+      error.code || 'UNKNOWN',
+      error.errno !== undefined ? `errno ${error.errno}` : '',
+      error.syscall || '',
+      error.path || command,
+      error.message || '',
+    ].filter(Boolean).join(' | ')
+    throw new Error(`Could not execute ${command} ${args.join(' ')}: ${detail}`)
+  }
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(' ')} exited with ${result.status ?? result.signal}`)
   }
+  return result
+}
+
+export function findInnoSetup(env = process.env) {
+  // Windows-style joins so a path built on Linux is still a valid runner path.
+  const candidates = [
+    env.ISCC,
+    env.LOCALAPPDATA ? win32.join(env.LOCALAPPDATA, 'Programs', 'Inno Setup 6', 'ISCC.exe') : '',
+    env['ProgramFiles(x86)'] ? win32.join(env['ProgramFiles(x86)'], 'Inno Setup 6', 'ISCC.exe') : '',
+    env.ProgramFiles ? win32.join(env.ProgramFiles, 'Inno Setup 6', 'ISCC.exe') : '',
+    env.ProgramW6432 ? win32.join(env.ProgramW6432, 'Inno Setup 6', 'ISCC.exe') : '',
+  ].filter(Boolean)
+  const { existsSync } = globalThis.process.getBuiltinModule('node:fs')
+  return candidates.find(candidate => existsSync(candidate)) || candidates[0] || 'ISCC.exe'
 }

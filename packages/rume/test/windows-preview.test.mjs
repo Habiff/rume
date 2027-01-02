@@ -67,11 +67,20 @@ test('installed updater smoke uses exact prior source, real CLI health and docto
 test('previous fixture is self-contained without git history',async()=>{
  const {execFileSync}=await import('node:child_process')
  const isolated=mkdtempSync(join(tmpdir(),'rume-266-shallow-'))
- execFileSync('git',['clone','--quiet','--no-local','--depth=1','--branch','qa/rume-0.4.1-update-20270102','--single-branch',process.cwd(),isolated])
+ const source=process.cwd()
+ // actions/checkout is detached: clone the exact candidate commit, never a
+ // hard-coded predecessor QA branch that a successor checkout may not have.
+ const head=execFileSync('git',['-C',source,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
+ assert.match(head,/^[a-f0-9]{40}$/)
+ execFileSync('git',['init','--quiet',isolated])
+ const git=(...args)=>execFileSync('git',['-C',isolated,...args],{encoding:'utf8'}).trim()
+ git('remote','add','origin',source)
+ git('fetch','--quiet','--no-tags','--depth=1','origin',head)
+ git('checkout','--quiet','--detach','FETCH_HEAD')
  rmSync(join(isolated,'.git','objects','info','alternates'),{force:true})
  const previous='e921b0674bc69aa7b220da5805f86995afec6f8b'
- const git=(...args)=>execFileSync('git',['-C',isolated,...args],{encoding:'utf8'}).trim()
  assert.throws(()=>git('cat-file','-e',previous+'^{commit}'),'base object must actually be absent')
+ assert.equal(git('rev-parse','HEAD'),head,'fixture clone must test the exact candidate source')
  cpSync(new URL('../../../scripts/packaging/windows/previous-fixture.mjs',import.meta.url),join(isolated,'scripts/packaging/windows/previous-fixture.mjs'))
  cpSync(new URL('../../../scripts/packaging/windows/test-fixtures/previous-0.4.0',import.meta.url),join(isolated,'scripts/packaging/windows/test-fixtures/previous-0.4.0'),{recursive:true})
  const out=mkdtempSync(join(tmpdir(),'rume-266-out-'))

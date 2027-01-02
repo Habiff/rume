@@ -391,6 +391,7 @@ export class RumeStore {
   normalize(raw, nowIso) {
     const data = {
       version: DATA_VERSION,
+      practice: raw.practice ?? null,
       workspace: {
         id: typeof raw.workspace?.id === 'string' && raw.workspace.id ? raw.workspace.id : randomUUID(),
         name: typeof raw.workspace?.name === 'string' && raw.workspace.name ? raw.workspace.name : 'Habiff Rume',

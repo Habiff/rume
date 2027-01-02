@@ -38,10 +38,23 @@ static class Program {
             if (await view.ExecuteScriptAsync("!!document.querySelector('#tour-skip')?.getClientRects().length") == "true") await Click("#tour-skip");
             var phase = File.ReadAllText(Path.Combine(qa,"phase"));
             if (phase == "send") {
+                await Click("#practice-open");
+                await Click("#practice-toggle");
+                await Wait("document.querySelector('#practice-toggle').innerText==='Disconnect'");
+                await Click("#practice-toggle");
+                await Wait("document.querySelector('#practice-toggle').innerText==='Reconnect'");
+                await Send("#practice-input","#practice-send","Offline note");
+                await Wait("document.querySelector('#practice-log').innerText.includes('Queued')");
+                await Click("#practice-close");
                 await Send("#composer-input","#composer-send","@helper private test");
                 await Wait("document.body.innerText.includes('Queued')");
             } else if (phase == "reply") {
                 await Wait("document.body.innerText.includes('Synthetic pickup') && document.body.innerText.includes('Delivered to assistant')");
+                await Click("#practice-open");
+                await Wait("document.querySelector('#practice-log').innerText.includes('Queued')");
+                await Click("#practice-toggle");
+                await Wait("document.querySelector('#practice-log').innerText.split('Practice helper received: Offline note').length===2");
+                await Click("#practice-close");
                 await Click(".reply-preview");
                 await Send("#reply-input","#reply-send","Owner followup");
             } else throw new IOException();

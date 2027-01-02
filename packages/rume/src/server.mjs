@@ -234,6 +234,7 @@ export async function startRumeServer(options = {}) {
 
   let broadcast = () => {}
   let waker = null
+  let practiceConnected = false
   let store = null
   const wakePath = options.wakeFile || wakeFile(home)
   const wakeConfigSnapshot = () => {
@@ -705,6 +706,37 @@ export async function startRumeServer(options = {}) {
     }
 
     switch (path) {
+      case '/api/practice': {
+        requireOwner()
+        if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {
+          throw new RumeError('Practice is local only.', 403, 'local-required')
+        }
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const {action, id, text} = await readJsonBody(req)
+        const room = store.data.practice
+        const messages = room?.messages ?? []
+        // One synchronous commit covers pickup and reply. Never route to the agent queue.
+        if (action === 'connect') {
+          store.data.practice = {messages: messages.map(m => m.reply === null
+            ? {...m, reply: `Practice helper received: ${m.text}`} : m)}
+          store.persist()
+          practiceConnected = true
+        } else if (action === 'disconnect') {
+          practiceConnected = false
+        } else if (action === 'send') {
+          if (!room) throw new RumeError('Connect the practice helper first.', 409, 'not-started')
+          if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id) || typeof text !== 'string' || !text.trim() || text.length > 500)
+            throw new RumeError('Enter up to 500 characters.', 400, 'invalid-message')
+          const prior = messages.find(m => m.id === id)
+          if (prior && prior.text !== text) throw new RumeError('Message ID already used.', 409, 'conflict')
+          if (!prior) {
+            if (messages.length >= 500) throw new RumeError('Practice history is full.', 409, 'full')
+            messages.push({id, text, reply: practiceConnected ? `Practice helper received: ${text}` : null})
+            store.persist()
+          }
+        } else if (action !== 'state') throw new RumeError('Unknown practice action.', 400, 'invalid-action')
+        return sendJson(res, 200, {connected: practiceConnected, started: !!store.data.practice, messages: store.data.practice?.messages ?? []})
+      }
       case '/api/tasks': {
         requireAny()
         if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {

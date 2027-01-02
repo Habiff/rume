@@ -3345,3 +3345,48 @@ function renderTaskRoom(state) {
 
 taskDialog.addEventListener('close', () => document.getElementById('task-items').replaceChildren())
 boot()
+
+// Separate owner-only practice room. Retain the send ID on an uncertain response.
+function setupPractice() {
+  const dialog = $('practice'), toggle = $('practice-toggle'), input = $('practice-input')
+  const status = $('practice-status'), log = $('practice-log'), send = $('practice-send')
+  let next = 'state', pending = null, busy = false
+  async function run(action) {
+    if (busy) return
+    busy = toggle.disabled = send.disabled = input.disabled = true
+    try {
+      const room = await api('/api/practice', {method:'POST', body: action === 'send' ? {action, ...pending} : {action}})
+      if (pending && room.messages.some(m => m.id === pending.id && m.text === pending.text)) {
+        pending = null
+        input.value = ''
+      }
+      next = room.connected ? 'disconnect' : 'connect'
+      toggle.textContent = room.connected ? 'Disconnect' : room.started ? 'Reconnect' : 'Connect helper'
+      status.textContent = room.connected ? 'Connected · simulated replies only' : room.started ? 'Offline · reconnect to pick up queued messages.' : 'Start by connecting the practice helper.'
+      log.replaceChildren()
+      for (const m of room.messages) {
+        log.append(el('p', {class:'msg-text', text:m.text}), el('p', {text:m.reply ?? 'Queued · not yet picked up'}))
+      }
+      log.scrollTop = log.scrollHeight
+      input.disabled = send.disabled = !room.started
+      send.textContent = pending ? 'Retry' : 'Send'
+      input.readOnly = !!pending
+    } catch (error) {
+      status.textContent = `${error.message} Check saved messages before retrying.`
+      toggle.textContent = 'Check saved messages'
+      next = 'state'
+    } finally {
+      busy = toggle.disabled = false
+    }
+  }
+  $('practice-open').onclick = () => { dialog.showModal(); run('state') }
+  $('practice-close').onclick = () => dialog.close()
+  toggle.onclick = () => run(next)
+  $('practice-form').onsubmit = event => {
+    event.preventDefault()
+    if (busy || send.disabled || !input.value.trim()) return
+    pending ??= {id:crypto.randomUUID(), text:input.value.trim()}
+    run('send')
+  }
+}
+setupPractice()

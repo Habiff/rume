@@ -36,4 +36,4 @@ jobs:
       - name: ACK restart and delivery
         if: always()
         shell: powershell
-        run: node --test packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs
+        run: node --test packages/rume/test/practice.test.mjs packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs

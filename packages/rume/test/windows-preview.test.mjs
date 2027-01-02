@@ -28,3 +28,14 @@ test('preview doctor sees staged target; failure restores original before restar
  const result=await runUpdate({home,dataFile:join(home,'data'),current:'0.2.0',binPath:bin(old),platform:'win32',from:join(home,'Rume-Preview-Setup.exe'),deps:{checksum:'a'.repeat(64),verify:async()=>true,stop:async()=>{},start:async({binPath})=>starts.push(binPath),doctor:async()=>1,run:(_,args)=>{activate(args[0]==='--restore-preview'?old:next);return {code:0}}}})
  assert.deepEqual(starts,[bin(next),bin(old)]);assert.equal(result.rolledBack,true)
 })
+
+test('installed updater smoke uses exact prior source, real CLI health and doctor rollback',()=>{
+ const smoke=read('update-smoke.mjs')
+ const previous=read('previous-fixture.mjs')
+ const build=read('native-build.mjs')
+ for(const token of ["'update'","'--checksum'","client.health()","'0.4.1'","'0.4.0'",'rolledBack','update keeps data']) assert.ok(smoke.includes(token))
+ assert.match(previous,/git.*archive.*previous.*packages\/rume/)
+ assert.ok(build.includes('previous-fixture.mjs'))
+ assert.ok(build.includes('update-smoke.mjs'))
+ assert.ok(!build.includes('qa-doctor.mjs'))
+})

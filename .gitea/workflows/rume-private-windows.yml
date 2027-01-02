@@ -1,7 +1,7 @@
 name: Rume private Windows preview
 on:
   push:
-    branches: [native-shell-20270101, qa/rume-astra-preview-20270101, qa/rume-guided-20270102, qa/rume-inbox-20270102, qa/rume-resume-20270102, qa/rume-connector-20270102]
+    branches: [native-shell-20270101, qa/rume-astra-preview-20270101, qa/rume-guided-20270102, qa/rume-inbox-20270102, qa/rume-resume-20270102, qa/rume-connector-20270102, qa/rume-0.4.1-update-20270102]
 jobs:
   preview:
     if: ${{ github.repository == 'Habiff/rume' }}
@@ -9,6 +9,7 @@ jobs:
     timeout-minutes: 35
     env:
       EXPECTED_COMMIT: ${{ github.sha }}
+      RUME_QA_PREVIOUS_COMMIT: e921b0674bc69aa7b220da5805f86995afec6f8b
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
       - uses: actions/checkout@v4

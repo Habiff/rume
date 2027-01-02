@@ -1,6 +1,6 @@
 # Universal harness connection contract (candidate)
 
-Status: **SOURCE-ONLY / SYNTHETIC ACCEPTANCE NOT YET RUN**
+Status: **SOURCE-LEVEL CONTRACT; SYNTHETIC LOOPBACK AND SEPARATE-PROCESS ACCEPTANCE**
 
 This contract adds a connector that any harness can implement over loopback HTTP.
 It is not a claim that a closed vendor harness can be woken. A connector must be
@@ -127,12 +127,22 @@ recent deliveries only. Connector secrets and verifiers are never included.
 | `packages/rume/src/tasks.mjs` | Attempt/result lifecycle and native event reset on retry |
 | `packages/rume/src/task-api.mjs` | Capability-aware task wake reporting |
 | `packages/rume/src/mcp.mjs` | `rume_harness` tool and complete MCP annotations |
-| `packages/rume/test/harness-contract.test.mjs` | Synthetic loopback acceptance |
+| `packages/rume/test/harness-contract.test.mjs` | Synthetic in-process loopback contract acceptance |
+| `packages/rume/test/harness-client-process.test.mjs` | Separate OS-process harness client acceptance over loopback HTTP |
+| `packages/rume/test/fixtures/harness-client-child.mjs` | Synthetic external-process connector; no provider, model or non-loopback access |
 
 ## Acceptance scope
 
 The synthetic suite covers enrollment, bad proof, nonce replay, cross-agent
 denial, event arrival, distinct ACK/start/result, idempotent result, offline
 reconnect, pause/revoke, in-flight reporting, restart cursor, stale sessions,
-retry supersession, malformed storage and secret redaction. It is a managed
-Linux candidate gate, not installed or live-harness acceptance.
+retry supersession, malformed storage and secret redaction. A separate OS-process
+test starts the shipped `HarnessClient` as a child process against the real
+loopback HTTP server. It proves connect-time queued pickup, poll delivery,
+ACK, start, completion, idempotent replay, reconnect after server restart, and
+wrong-agent/wrong-secret rejection across the process and HTTP boundaries.
+
+This is a managed Linux source-level gate. It is **not** an installed product
+run, an independently authorized third-party harness, a vendor model call, or
+proof that a model read, executed or truthfully answered a task. Those remain
+separate acceptance evidence.

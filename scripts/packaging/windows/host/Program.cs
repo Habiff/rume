@@ -58,6 +58,16 @@ static class Program {
                 await Click("#practice-close");
                 await Click(".reply-preview");
                 await Send("#reply-input","#reply-send","Owner followup");
+            } else if (phase == "resume") {
+                await Click("#practice-open");
+                const string single = "document.querySelector('#practice-log').innerText.split('Practice helper received: Offline note').length===2 && document.querySelector('#practice-status').innerText.includes('0 queued · 1 delivered')";
+                for (int cycle=0;cycle<2;cycle++) {
+                    await Wait("document.querySelector('#practice-status').innerText.startsWith('Disconnected') && " + single);
+                    await Click("#practice-toggle");
+                    await Wait("document.querySelector('#practice-status').innerText.startsWith('Connected') && " + single);
+                    if (cycle==0) await Click("#practice-toggle");
+                }
+                await Click("#practice-close");
             } else throw new IOException();
             File.WriteAllText(Path.Combine(qa,phase+".ok"),"visible");
         } catch(Exception e) { File.WriteAllText(Path.Combine(qa,"ui-error"),e.GetType().Name); }

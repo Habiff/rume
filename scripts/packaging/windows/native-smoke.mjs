@@ -63,7 +63,8 @@ update(); assert.notEqual(active(),old); assert.equal(version(),'0.4.0'); assert
 console.log('PASS 0.2.0 legacy server, failed activation rollback, silent 0.4.0 switch')
 const {RumeClient}=await load('client')
 const agent=new RumeClient(cfg)
-for(const phase of ['send','reply']) {
+let queuedId, savedPickup
+for(const phase of ['send','reply','resume']) {
   writeFileSync(join(work,'phase'),phase)
   const child=spawn(join(active(),'Rume.exe'),['--test-room'],{...opts,stdio:'ignore'})
   const done=once(child,'exit')
@@ -82,6 +83,25 @@ for(const phase of ['send','reply']) {
   assert.equal((await done)[0],0)
   assert.equal(readFileSync(join(work,phase+'.ok'),'utf8'),'visible')
   assert.deepEqual(readdirSync(trap),['sentinel']);assert.equal(readFileSync(join(trap,'sentinel'),'utf8'),'untouched')
+  const room=JSON.parse(readFileSync(join(home,'rume-data.json'),'utf8')).practice
+  assert.equal(room.messages.length,1)
+  const [note]=room.messages
+  assert.equal(note.text,'Offline note')
+  if(phase==='send') {
+    assert.ok(note.id); queuedId=note.id
+    assert.equal(note.reply,null);assert.equal(room.receipts.length,0)
+  } else {
+    assert.equal(note.id,queuedId);assert.equal(room.receipts.length,1)
+    const [receipt]=room.receipts
+    assert.ok(receipt.id);assert.equal(receipt.messageId,queuedId)
+    assert.equal(receipt.recipient,'practice-helper')
+    assert.equal(note.reply,'Practice helper received: Offline note')
+    if(phase==='reply') savedPickup=room
+    else {
+      assert.deepEqual(room,savedPickup)
+      console.log('PASS third installed launch: two reconnects, identical receipt and one reply')
+    }
+  }
   console.log('PASS installed WebView2',phase,'isolated home')
 }
 console.log('Synthetic polling fixture only; no automatic wake or live harness claim')

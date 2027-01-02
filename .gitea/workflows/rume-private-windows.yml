@@ -1,7 +1,7 @@
 name: Rume private Windows preview
 on:
   push:
-    branches: [native-shell-20270101, qa/rume-astra-preview-20270101, qa/rume-guided-20270102, qa/rume-inbox-20270102, qa/rume-resume-20270102, qa/rume-connector-20270102, qa/rume-0.4.1-update-20270102]
+    branches: [native-shell-20270101, qa/rume-astra-preview-20270101, qa/rume-guided-20270102, qa/rume-inbox-20270102, qa/rume-resume-20270102, qa/rume-connector-20270102, qa/rume-0.4.1-update-20270102, qa/rume-0.4.1-continuity-20270102]
 jobs:
   preview:
     if: ${{ github.repository == 'Habiff/rume' }}
@@ -38,4 +38,4 @@ jobs:
       - name: ACK restart and delivery
         if: always()
         shell: powershell
-        run: node --test packages/rume/test/practice.test.mjs packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs
+        run: node --test packages/rume/test/practice.test.mjs packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs packages/rume/test/harness-reconnect.test.mjs

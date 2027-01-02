@@ -19,6 +19,7 @@ import {
   pickAsset,
   readUpdateJob,
   runUpdate,
+  validatePreviewActivation,
   verifyFileSha256,
 } from '../src/update.mjs'
 import { startRumeServer } from '../src/server.mjs'
@@ -663,4 +664,15 @@ test('a stale running job is reported as failed so the Update button comes back'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+// Installer directories use the exact Guid.NewGuid().ToString("N") format.
+test('preview activation accepts the installer GUID N format and keeps strict ownership', () => {
+  const root = process.platform === 'win32' ? 'C:\\QA\\RumePreview' : '/QA/RumePreview'
+  const oldDir = join(root, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+  const next = join(root, '1234567890abcdef1234567890abcdef')
+  assert.equal(validatePreviewActivation({ next, oldDir, channelRoot: root }), next)
+  assert.throws(() => validatePreviewActivation({ next: oldDir, oldDir, channelRoot: root }), /Invalid preview activation/)
+  assert.throws(() => validatePreviewActivation({ next: join(root, 'g'.repeat(32)), oldDir, channelRoot: root }), /Invalid preview activation/)
+  assert.throws(() => validatePreviewActivation({ next: join(root, 'bad'), oldDir, channelRoot: root }), /Invalid preview activation/)
+  assert.throws(() => validatePreviewActivation({ next: join(root, 'child', 'b'.repeat(32)), oldDir, channelRoot: root }), /Invalid preview activation/)
 })

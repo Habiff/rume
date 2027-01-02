@@ -30,6 +30,20 @@ export function compareVersions(a, b) {
   return x.pre < y.pre ? -1 : 1
 }
 
+/**
+ * Validate the transactional private-preview pointer against the installer's
+ * Guid.NewGuid().ToString("N") directory format. Only a new direct child of
+ * the same channel root is accepted; separators, traversal and other names
+ * never become an active application path.
+ */
+export function validatePreviewActivation({ next, oldDir, channelRoot }) {
+  const target = String(next || '').trim()
+  if (!target || target === oldDir || dirname(target) !== channelRoot || !/^[0-9a-f]{32}$/i.test(basename(target))) {
+    throw new Error('Invalid preview activation')
+  }
+  return target
+}
+
 /** Which kind of install is this code running from? */
 export function detectInstall({ binPath, env = process.env, platform = process.platform, exists = existsSync } = {}) {
   const p = resolve(String(binPath || ''))
@@ -561,6 +575,7 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
   const channelRoot = dirname(oldDir)
   const active = () => readFileSync(join(channelRoot, 'current.txt'),'utf8').trim()
   if (preview && active() !== oldDir) throw new Error('Inactive preview cannot update the current installation.')
+  if (preview) validatePreviewActivation({ next: oldDir, oldDir: '', channelRoot })
   let activated
   let targetBinPath = kind === 'npm' && npmPrefix ? npmLauncherPath({ prefix: npmPrefix, platform }) : binPath
   const targetEnv = npmPrefix ? { ...env, HABIFF_RUME_NPM_PREFIX: npmPrefix } : env
@@ -577,7 +592,7 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
   // The parent CLI uses this to restart the launcher just installed. A prefix
   // installed command must not be resolved from the old global PATH.
   const targetLauncher = kind === 'npm' && npmPrefix ? npmLauncherPath({ prefix: npmPrefix, platform }) : null
-  const targetVersion = target || null
+  let targetVersion = target || null
   const backup = backupFiles({ home, dataFile, now: deps.now ? new Date(deps.now()) : new Date() })
   log(`Backed up config, wake.json and data to ${backup.dir}`)
 
@@ -708,10 +723,17 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
   }
   try {
     if (preview) {
-      const next = active()
-      if (next === oldDir || dirname(next) !== channelRoot || !/^[a-f0-9]{32}$/.test(basename(next))) throw new Error('Invalid preview activation')
+      const next = validatePreviewActivation({ next: active(), oldDir, channelRoot })
       activated = next
+      const manifest = join(next, 'app', 'package.json')
+      if (!existsSync(manifest)) throw new Error('Activated preview is missing its application manifest')
+      const targetPackage = JSON.parse(readFileSync(manifest, 'utf8'))
+      if (!parseVersion(targetPackage.version) || compareVersions(targetPackage.version, current) <= 0) {
+        throw new Error('Activated preview version did not advance')
+      }
+      targetVersion = targetPackage.version
       targetBinPath = join(next,'app','bin','habiff-rume.mjs')
+      if (!existsSync(targetBinPath)) throw new Error('Activated preview is missing its application launcher')
     }
     await deps.start({ binPath: targetBinPath, env: targetEnv })
   } catch (error) {

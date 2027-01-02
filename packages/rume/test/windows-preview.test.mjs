@@ -16,18 +16,21 @@ test('installed owner sends via WebView input, not owner API',()=>{
  assert.match(read('host/Program.cs'),/Input.insertText/)
 })
 import {mkdtempSync,writeFileSync,mkdirSync} from 'node:fs'
-import {join} from 'node:path'
+import {join,dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {tmpdir} from 'node:os'
 test('preview doctor sees staged target; failure restores original before restarting',async()=>{
  const home=mkdtempSync(join(tmpdir(),'preview-'))
  const root=join(home,'Programs','RumePreview');mkdirSync(root,{recursive:true})
- const old=join(root,'a'.repeat(32)),next=join(root,'b'.repeat(32))
+ const old=join(root,'a'.repeat(32)),next=join(root,'1234567890abcdef1234567890abcdef')
  const bin=d=>join(d,'app','bin','habiff-rume.mjs')
  const activate=d=>writeFileSync(join(root,'current.txt'),d)
  activate(old);const starts=[]
- const result=await runUpdate({home,dataFile:join(home,'data'),current:'0.2.0',binPath:bin(old),platform:'win32',from:join(home,'Rume-Preview-Setup.exe'),deps:{checksum:'a'.repeat(64),verify:async()=>true,stop:async()=>{},start:async({binPath})=>starts.push(binPath),doctor:async()=>1,run:(_,args)=>{activate(args[0]==='--restore-preview'?old:next);return {code:0}}}})
+ const result=await runUpdate({home,dataFile:join(home,'data'),current:'0.2.0',binPath:bin(old),platform:'win32',from:join(home,'Rume-Preview-Setup.exe'),deps:{checksum:'a'.repeat(64),verify:async()=>true,stop:async()=>{},start:async({binPath})=>starts.push(binPath),doctor:async()=>1,run:(_,args)=>{activate(args[0]==='--restore-preview'?old:next);if(args[0]!=='--restore-preview'){mkdirSync(dirname(bin(next)),{recursive:true});writeFileSync(bin(next),'#!/usr/bin/env node\n');writeFileSync(join(next,'app','package.json'),JSON.stringify({version:'0.4.1'}))}return {code:0}}}})
  assert.deepEqual(starts,[bin(next),bin(old)]);assert.equal(result.rolledBack,true)
+ assert.equal(result.reason,'doctor reported a failure')
+ assert.ok(starts.length===2)
+
 })
 
 test('installed updater smoke uses exact prior source, real CLI health and doctor rollback',()=>{
@@ -65,4 +68,48 @@ test('previous fixture is self-contained without git history',async()=>{
  assert.equal(metadata.tree,'f08a7b500292fa96b0a2979e29c55f02134d93a1')
  assert.equal(JSON.parse(readFileSync(join(out,'previous-stage','app','package.json'))).version,'0.4.0')
  assert.match(output,/self-contained/)
+})
+
+test('preview activation accepts exact GUID N names and reports the advanced package version',async()=>{
+ const home=mkdtempSync(join(tmpdir(),'preview-advance-'))
+ const root=join(home,'Programs','RumePreview');mkdirSync(root,{recursive:true})
+ const old=join(root,'a'.repeat(32)),next=join(root,'1234567890abcdef1234567890abcdef')
+ const bin=d=>join(d,'app','bin','habiff-rume.mjs')
+ mkdirSync(dirname(bin(old)),{recursive:true});writeFileSync(bin(old),'#!/usr/bin/env node\n')
+ writeFileSync(join(root,'current.txt'),old)
+ const starts=[]
+ const result=await runUpdate({home,dataFile:join(home,'data'),current:'0.4.0',binPath:bin(old),platform:'win32',from:join(home,'Rume-Preview-Setup.exe'),deps:{checksum:'a'.repeat(64),verify:async()=>true,stop:async()=>{},start:async({binPath})=>starts.push(binPath),doctor:async()=>0,run:()=>{
+  mkdirSync(dirname(bin(next)),{recursive:true})
+  writeFileSync(bin(next),'#!/usr/bin/env node\n')
+  writeFileSync(join(next,'app','package.json'),JSON.stringify({version:'0.4.1'}))
+  writeFileSync(join(root,'current.txt'),next)
+  return {code:0}
+ }}})
+ assert.equal(result.updated,true)
+ assert.equal(result.targetVersion,'0.4.1')
+ assert.deepEqual(starts,[bin(next)])
+})
+
+test('a non-advancing or missing activated package fails before target start and restores the old preview',async()=>{
+ for(const withManifest of [false,true]) {
+  const home=mkdtempSync(join(tmpdir(),'preview-not-advance-'))
+  const root=join(home,'Programs','RumePreview');mkdirSync(root,{recursive:true})
+  const old=join(root,'a'.repeat(32)),next=join(root,'1234567890abcdef1234567890abcdef')
+  const bin=d=>join(d,'app','bin','habiff-rume.mjs')
+  mkdirSync(dirname(bin(old)),{recursive:true});writeFileSync(bin(old),'#!/usr/bin/env node\n')
+  writeFileSync(join(root,'current.txt'),old)
+  const starts=[]
+  const result=await runUpdate({home,dataFile:join(home,'data'),current:'0.4.0',binPath:bin(old),platform:'win32',from:join(home,'Rume-Preview-Setup.exe'),deps:{checksum:'a'.repeat(64),verify:async()=>true,stop:async()=>{},start:async({binPath})=>starts.push(binPath),doctor:async()=>0,run:(_,args)=>{
+   if(args[0]==='--restore-preview')writeFileSync(join(root,'current.txt'),old)
+   else {
+    writeFileSync(join(root,'current.txt'),next)
+    if(withManifest){mkdirSync(join(next,'app'),{recursive:true});writeFileSync(join(next,'app','package.json'),JSON.stringify({version:'0.4.0'}))}
+   }
+   return {code:0}
+  }}})
+  assert.equal(result.rolledBack,true)
+  assert.match(result.reason,/Activated preview (?:is missing|version did not advance)/)
+  assert.deepEqual(starts,[bin(old)])
+  assert.equal(readFileSync(join(root,'current.txt'),'utf8'),old)
+ }
 })

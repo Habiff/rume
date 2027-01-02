@@ -36,6 +36,9 @@ test('preview doctor sees staged target; failure restores original before restar
 
 test('installed updater smoke uses exact prior source, real CLI health and doctor rollback',()=>{
  const smoke=read('update-smoke.mjs')
+ const native=read('native-smoke.mjs')
+ assert.match(native,/packageVersion\(/)
+ assert.ok(!native.includes("assert.equal(version(),'0.4.0')"),'native smoke must not pin the current candidate to the prior 0.4.0 fixture')
  const previous=read('previous-fixture.mjs')
  const build=read('native-build.mjs')
  for(const token of ["'update'","'--checksum'","client.health()","'0.4.1'","'0.4.0'",'rolledBack','update keeps data']) assert.ok(smoke.includes(token))

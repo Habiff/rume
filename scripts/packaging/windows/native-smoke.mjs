@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
-import {DIST, ROOT} from '../common.mjs'
+import {DIST, ROOT, packageVersion} from '../common.mjs'
 import {installPlan} from '../../../packages/rume/src/update.mjs'
 import {assertCustomerPayload} from './payload-guard.mjs'
 const work=mkdtempSync(join(tmpdir(),'RumeQA-'))
@@ -83,8 +83,10 @@ try {
   console.log('PASS restored legacy inbox matches pre-upgrade message')
 } finally {await restored.close()}
 renameSync(fail,fail+'.done')
-update(); assert.notEqual(active(),old); assert.equal(version(),'0.4.0'); assert.notDeepEqual(link(),prior)
-console.log('PASS 0.2.0 legacy server, failed activation rollback, silent 0.4.0 switch')
+const expectedVersion=packageVersion()
+update(); assert.notEqual(active(),old); assert.equal(version(),expectedVersion); assert.notDeepEqual(link(),prior)
+console.log(`PASS 0.2.0 legacy server, failed activation rollback, silent ${expectedVersion} switch`)
+assert.equal(version(),expectedVersion)
 const {RumeClient}=await load('client')
 const agent=new RumeClient(cfg)
 let queuedId, savedPickup

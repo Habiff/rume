@@ -86,3 +86,98 @@ test('stable migration artifacts retain their exact public 0.2.0 checksum anchor
   assert.ok(smoke.includes('rume_reply'))
   assert.ok(smoke.includes('post-upgrade reply received'))
 })
+
+// Brace/string-aware scope scan of the C# host. A local function declared
+// inside Smoke is not callable from Main's show handler; this regression
+// exists because native run303/task321 failed exactly that way (CS0103).
+const stripCs = source => {
+  // Keep offsets identical: replace comment/string bodies with spaces.
+  const chars = [...source]
+  const blank = (from, to) => { for (let n = Math.max(0, from); n < Math.min(chars.length, to); n++) if (chars[n] !== '\n') chars[n] = ' ' }
+  for (let i = 0; i < source.length;) {
+    const two = source.slice(i, i + 2)
+    if (two === '//') {
+      const start = i
+      while (i < source.length && source[i] !== '\n') i++
+      blank(start, i)
+      continue
+    }
+    if (two === '/*') {
+      const start = i
+      i += 2
+      while (i < source.length && source.slice(i, i + 2) !== '*/') i++
+      i += 2
+      blank(start, i)
+      continue
+    }
+    if (source[i] === '"' || source[i] === "'") {
+      const quote = source[i]
+      const start = i
+      const verbatim = quote === '"' && source[i - 1] === '@'
+      i++
+      while (i < source.length) {
+        if (verbatim && source[i] === '"' && source[i + 1] === '"') { i += 2; continue }
+        if (!verbatim && source[i] === '\\') { i += 2; continue }
+        if (source[i] === quote) { i++; break }
+        i++
+      }
+      blank(start, i)
+      continue
+    }
+    i++
+  }
+  return chars.join('')
+}
+
+const braceMap = source => {
+  const clean = stripCs(source)
+  const stack = []
+  const pairs = new Map()
+  for (let i = 0; i < clean.length; i++) {
+    if (clean[i] === '{') stack.push(i)
+    if (clean[i] === '}') {
+      const open = stack.pop()
+      if (open === undefined) throw new Error('unbalanced braces in Program.cs')
+      pairs.set(open, i)
+    }
+  }
+  assert.equal(stack.length, 0, 'Program.cs must be brace-balanced after stripping comments/strings')
+  return { clean, pairs }
+}
+
+const containingBody = (map, index) => {
+  let best = null
+  for (const [open, close] of map.pairs) {
+    if (open < index && index < close && (!best || open > best.open)) best = { open, close }
+  }
+  return best
+}
+
+test('stable WebView2 smoke is a class-level method callable from Main', () => {
+  const host = read('windows/host/Program.cs')
+  const declaration = /static\s+async\s+Task\s+StableMigrationSmoke\s*\(\s*WebView2\s+view\s*,\s*string\s+qa\s*\)\s*\{/g
+  const call = /await\s+StableMigrationSmoke\s*\(\s*view\s*,\s*stableQa\s*\)\s*;/g
+  const smokeDeclaration = /static\s+async\s+Task\s+Smoke\s*\(\s*WebView2\s+view\s*,/g
+  const declarationAt = declaration.exec(host)
+  const callAt = call.exec(host)
+  const smokeAt = smokeDeclaration.exec(host)
+  assert.ok(declarationAt, 'StableMigrationSmoke must take the WebView2 view and qa path')
+  assert.ok(callAt, 'Main show handler must call StableMigrationSmoke(view,stableQa)')
+  assert.ok(smokeAt, 'existing preview Smoke method must remain')
+  const map = braceMap(host)
+  const declarationBody = containingBody(map, declarationAt.index)
+  const smokeBody = containingBody(map, smokeAt.index)
+  const smokeOpen = map.clean.indexOf('{', smokeAt.index)
+  const smokeBodyRange = { open: smokeOpen, close: map.pairs.get(smokeOpen) }
+  assert.ok(smokeBodyRange.close > smokeOpen, 'Smoke method body must be found')
+  assert.ok(!(smokeBodyRange.open < declarationAt.index && declarationAt.index < smokeBodyRange.close),
+    'StableMigrationSmoke must be a class member, never a local function nested inside Smoke')
+  assert.ok(declarationBody && declarationBody.open === smokeBody.open,
+    'StableMigrationSmoke and Smoke must be sibling members of class Program')
+  const callBody = containingBody(map, callAt.index)
+  assert.ok(callBody && callBody.open !== declarationBody.open,
+    'call must resolve from another method (Main), not recursively inside StableMigrationSmoke')
+  assert.ok(declarationAt.index < smokeAt.index, 'StableMigrationSmoke must precede Smoke as a class member')
+  assert.ok(callAt.index > smokeAt.index, 'call site must remain in Main show handler')
+  assert.equal((host.match(/StableMigrationSmoke\s*\(/g) || []).length, 2, 'only one declaration and one call are expected')
+})

@@ -26,6 +26,19 @@ static class Program {
     }
     static bool SameDirectory(string left, string right) => string.Equals(FinalPath(left),FinalPath(right),StringComparison.OrdinalIgnoreCase);
     static void Emit(object value) { Console.WriteLine(JsonSerializer.Serialize(value)); Console.Out.Flush(); }
+    static async Task StableMigrationSmoke(WebView2 view, string qa) {
+        for (int i=0;i<250;i++) {
+            if (await view.ExecuteScriptAsync("!!document.querySelector('#composer-input')?.getClientRects().length") == "true") break;
+            if (i==249) throw new TimeoutException();
+            await Task.Delay(100);
+        }
+        if (await view.ExecuteScriptAsync("!!document.querySelector('#tour-skip')?.getClientRects().length") == "true") {
+            await view.ExecuteScriptAsync("document.querySelector('#tour-skip').click()");
+            await Task.Delay(500);
+        }
+        if (await view.ExecuteScriptAsync("!document.title.toLowerCase().includes('rume') || !document.body.innerText.includes('preserve this stable message')") != "false") throw new IOException();
+        File.WriteAllText(Path.Combine(qa,"stable-ui.ok"),"visible");
+    }
     // Fixed synthetic actions only. Never expose a debug port or accept scripts from disk.
     static async Task Smoke(WebView2 view, Form form, string qa) {
         try {
@@ -58,19 +71,6 @@ static class Program {
                 await Wait($"document.querySelector('{field}').value==='{text}'");
                 await Click(button);
                 await Wait($"[...document.querySelectorAll('.msg-text')].some(e=>e.getClientRects().length && e.innerText==='{text}')");
-            }
-            async Task StableMigrationSmoke(string qa) {
-                for (int i=0;i<250;i++) {
-                    if (await view.ExecuteScriptAsync("!!document.querySelector('#composer-input')?.getClientRects().length") == "true") break;
-                    if (i==249) throw new TimeoutException();
-                    await Task.Delay(100);
-                }
-                if (await view.ExecuteScriptAsync("!!document.querySelector('#tour-skip')?.getClientRects().length") == "true") {
-                    await view.ExecuteScriptAsync("document.querySelector('#tour-skip').click()");
-                    await Task.Delay(500);
-                }
-                if (await view.ExecuteScriptAsync("!document.title.toLowerCase().includes('rume') || !document.body.innerText.includes('preserve this stable message')") != "false") throw new IOException();
-                File.WriteAllText(Path.Combine(qa,"stable-ui.ok"),"visible");
             }
             await Wait("document.body.innerText.includes('legacy fixture')");
             await Task.Delay(900);
@@ -180,7 +180,7 @@ static class Program {
                                     string.Equals(FinalPath(stableRoot),FinalPath(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(stableQa),"UserProfile","AppData","Local","Programs","Rume"))),StringComparison.OrdinalIgnoreCase) &&
                                     string.Equals(FinalPath(AppContext.BaseDirectory),FinalPath(Path.Combine(stableRoot,"app","desktop","native")),StringComparison.OrdinalIgnoreCase);
                                 if (!stableBoundary) { form.Close(); return; }
-                                await StableMigrationSmoke(stableQa);
+                                await StableMigrationSmoke(view,stableQa);
                                 return;
                             }
                             if (Environment.GetEnvironmentVariable("HABIFF_RUME_QA") is string qa) {

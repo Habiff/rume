@@ -3,6 +3,7 @@
 // connector. It does not claim a vendor model, external agent, provider call or
 // native harness wake: callback execution is this fixture's synthetic function.
 import test from 'node:test'
+import { deliveryStatusForOwner, harnessDeliveryStatusForOwner } from '../src/delivery-status.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -252,6 +253,27 @@ test('connector crash after start is not silently redelivered as a fresh executi
   assert.equal(afterServerRestart.tasks[0].state, 'unknown')
   assert.equal(afterServerRestart.harnessDeliveries[0].state, 'unknown')
   assert.equal(afterServerRestart.tasks[0].timeline.at(-1).note, 'server restarted; reconcile with receiver')
+  const publicResponse = await fetch(server.url + '/api/state')
+  const restartedPublic = await publicResponse.json()
+  assert.equal(publicResponse.status, 401)
+  assert.equal(restartedPublic.harness, undefined)
+  const restartResponse = await fetch(server.url + '/api/state', {
+    headers: { authorization: 'Bearer ' + ownerToken },
+  })
+  const restartState = await restartResponse.json()
+  assert.equal(restartResponse.status, 200)
+  assert.ok(restartState.harness)
+  assert.equal(restartState.harness.recentDeliveries[0].state, 'unknown')
+  assert.deepEqual(harnessDeliveryStatusForOwner({
+    ...restartState.harness.recentDeliveries[0],
+    connectorConnected: restartState.harness.connectors[0].connected,
+  }), {
+    state: 'Outcome unknown — do not resend; reconnect the original assistant to reconcile',
+    delivered: true, terminal: false, reconcile: true,
+  })
+  assert.deepEqual(deliveryStatusForOwner({ ...restartState.harness.recentDeliveries[0] }), {
+    state: 'Needs attention', delivered: false,
+  })
   const reconnect = await runChild({ ...config, url: server.url, mode: 'reconnect', cursor: 0 }, home, 'inflight-reconnect')
   const afterReconnect = JSON.parse(readFileSync(join(home, 'rume-data.json'), 'utf8'))
   assert.equal(afterReconnect.tasks[0].state, 'unknown')
@@ -283,4 +305,10 @@ test('connector crash after start is not silently redelivered as a fresh executi
   assert.equal(resolved.harnessDeliveries[0].state, 'completed')
   assert.equal(resolved.harnessDeliveries[0].id, delivery.id)
   assert.equal(resolved.harnessDeliveries[0].resultIdempotencyKey, 'inflight-crash-result')
+  const completedPublic = await fetch(server.url + '/api/state', {
+    headers: { authorization: 'Bearer ' + ownerToken },
+  }).then(response => response.json())
+  assert.deepEqual(harnessDeliveryStatusForOwner(completedPublic.harness.recentDeliveries[0]), {
+    state: 'Completed by assistant', delivered: true, terminal: true, reconcile: false,
+  })
 })

@@ -3307,17 +3307,35 @@ function renderTaskRoom(state) {
     row.dataset.id = task.id
     row.open = expanded.has(task.id)
     const summary = document.createElement('summary')
-    const terminal = ['completed', 'cancelled', 'expired', 'failed'].includes(task.state)
-    const end = terminal ? Date.parse(task[task.state + 'At']) : Date.now()
+    const delivery = state.harness?.recentDeliveries?.find(item => item.taskId === task.id && item.attemptId === task.attemptId)
+    const connector = state.harness?.connectors?.find(item => item.id === delivery?.connectorId)
+    const label = harnessDeliveryStatusForOwner({
+      ...(delivery || task),
+      connectorConnected: connector ? connector.connected : null,
+    })
+    const terminal = label.terminal
+    const end = terminal ? Date.parse(task[task.state + 'At'] || task.completedAt || task.failedAt) : Date.now()
     const seconds = Math.max(0, Math.floor((end - Date.parse(task.createdAt)) / 1000))
-    summary.textContent = [task.sender + ' → ' + task.recipient, task.state, task.approval.state,
-      seconds + 's elapsed', 'attempt ' + (task.attempt + 1)].join(' · ')
+    summary.textContent = [task.sender + ' → ' + task.recipient, label.state,
+      label.terminal ? '' : seconds + 's elapsed', 'attempt ' + (task.attempt + 1)]
+      .filter(Boolean).join(' · ')
+    const facts = document.createElement('p')
+    facts.className = 'task-delivery-facts'
+    const timing = [
+      task.deliveredAt ? 'Delivered ' + fmtFull(task.deliveredAt) : '',
+      task.acknowledgedAt ? 'Accepted ' + fmtFull(task.acknowledgedAt) : '',
+      task.startedAt ? 'Started ' + fmtFull(task.startedAt) : '',
+      task.completedAt ? 'Completed ' + fmtFull(task.completedAt) : '',
+      task.failedAt ? 'Failed ' + fmtFull(task.failedAt) : '',
+      task.unknownAt ? 'Outcome uncertain ' + fmtFull(task.unknownAt) : '',
+    ].filter(Boolean)
+    facts.textContent = timing.join(' · ') || 'Not delivered yet'
     const receipt = document.createElement('pre')
     receipt.textContent = JSON.stringify({ id: task.id, correlation: task.correlationId, scope: task.capabilityScope,
       expires: task.expiresAt, payload: task.payload, approval: task.approval, result: task.result,
       failure: task.failure, lateResult: task.lateResult }, null, 2) + '\n\n' +
       task.timeline.map(e => [e.at, e.actor, e.state, e.note].filter(Boolean).join(' · ')).join('\n')
-    row.append(summary, receipt)
+    row.append(summary, facts, receipt)
     const control = (action, label) => {
       const button = document.createElement('button')
       button.className = 'pill-btn'

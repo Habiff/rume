@@ -74,7 +74,12 @@ nonce fails. A wrong proof consumes the nonce and fails closed.
 
 The owner can inspect connector state and the task timeline. A webhook HTTP
 200, a connector event, an ACK, and a completed result are four different
-facts.
+facts. The task-room label comes from the durable harness delivery record
+(queued, received, accepted, working, unknown, completed, failed,
+cancelled/expired/superseded), not from the generic chat-delivery helper. Its
+plain-language timestamps show delivery, acknowledgement, start, terminal or
+uncertainty checkpoints; the raw receipt stays in the expanded detail. The
+same owner-authenticated `/api/state` response feeds the rendered labels.
 
 ## Pause, revoke, expiry and retry
 

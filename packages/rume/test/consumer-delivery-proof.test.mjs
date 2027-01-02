@@ -113,3 +113,109 @@ test('isolated update backup preserves owner data and restore recovers it', () =
     rmSync(home, { recursive: true, force: true })
   }
 })
+
+test('harness delivery uses owner-visible execution states without claiming completion', async () => {
+  const { harnessDeliveryStatusForOwner } = await import('../src/delivery-status.mjs')
+  assert.deepEqual(harnessDeliveryStatusForOwner({ state: 'queued', connectorConnected: false }), {
+    state: 'Waiting for assistant to connect', delivered: false, terminal: false, reconcile: false,
+  })
+  assert.deepEqual(harnessDeliveryStatusForOwner({ state: 'delivered' }), {
+    state: 'Received by assistant — not started yet', delivered: true, terminal: false, reconcile: false,
+  })
+  assert.deepEqual(harnessDeliveryStatusForOwner({ state: 'acknowledged' }), {
+    state: 'Accepted by assistant — not started yet', delivered: true, terminal: false, reconcile: false,
+  })
+  assert.deepEqual(harnessDeliveryStatusForOwner({ state: 'running' }), {
+    state: 'Assistant is working', delivered: true, terminal: false, reconcile: false,
+  })
+  assert.deepEqual(harnessDeliveryStatusForOwner({ state: 'unknown' }), {
+    state: 'Outcome unknown — do not resend; reconnect the original assistant to reconcile',
+    delivered: true, terminal: false, reconcile: true,
+  })
+  assert.deepEqual(harnessDeliveryStatusForOwner({ state: 'completed' }), {
+    state: 'Completed by assistant', delivered: true, terminal: true, reconcile: false,
+  })
+})
+
+test('owner room shows harness delivery state from the current durable delivery record', () => {
+  const script = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8')
+  const browserHelper = readFileSync(new URL('../public/delivery-status.js', import.meta.url), 'utf8')
+  const start = script.indexOf('function renderTaskRoom(state) {')
+  const end = script.indexOf('\n}\n', start) + 3
+  assert.ok(start >= 0 && end > start)
+  const current = {
+    paused: false,
+    harness: {
+      connectors: [{ id: 'connector-1', connected: true }],
+      recentDeliveries: [{
+        id: 'delivery-1', taskId: 'task-1', attemptId: 'attempt-1', connectorId: 'connector-1',
+        state: 'running', createdAt: '2027-01-02T14:00:00.000Z', deliveredAt: '2027-01-02T14:00:01.000Z',
+        acknowledgedAt: '2027-01-02T14:00:02.000Z', startedAt: '2027-01-02T14:00:03.000Z',
+      }],
+    },
+    tasks: [{
+      id: 'task-1', sender: 'owner', recipient: 'beta', state: 'running', attempt: 0, attemptId: 'attempt-1',
+      correlationId: 'correlation-1', capabilityScope: ['receipt.sum'], payload: { cents: [100, 200] },
+      approval: { state: 'not-required' }, result: null, failure: null, lateResult: null,
+      createdAt: '2027-01-02T14:00:00.000Z', expiresAt: '2027-01-02T15:00:00.000Z',
+      deliveredAt: '2027-01-02T14:00:01.000Z', acknowledgedAt: '2027-01-02T14:00:02.000Z',
+      startedAt: '2027-01-02T14:00:03.000Z',
+      timeline: [],
+    }],
+  }
+  const made = []
+  const element = tag => ({
+    tag, children: [], dataset: {}, open: false,
+    append(...children) { this.children.push(...children) },
+    addEventListener() {}, setAttribute() {},
+    querySelectorAll() { return [] }, querySelector() { return element('div') },
+    replaceChildren(...children) { this.children = children },
+  })
+  const dialog = { open: true }
+  const taskOpen = element('button')
+  const taskStatus = element('span')
+  const items = element('div')
+  const context = {
+    state: current,
+    taskDialog: dialog,
+    expandedTasks: new Set(),
+    document: {
+      createElement: element,
+      getElementById(id) {
+        if (id === 'task-room') return dialog
+        if (id === 'task-open') return taskOpen
+        if (id === 'task-status') return taskStatus
+        if (id === 'task-items') return items
+        return element('div')
+      },
+    },
+    fmtFull: String,
+    el: () => element('div'),
+    console,
+  }
+  runInNewContext(browserHelper, context)
+  runInNewContext(script.slice(start, end), context)
+  context.renderTaskRoom(current)
+  assert.match(taskOpen.textContent, /Tasks \(1\)/)
+  assert.equal(items.children.length, 1)
+  const row = items.children[0]
+  assert.match(row.children[0].textContent, /Assistant is working/)
+  assert.doesNotMatch(row.children[0].textContent, /Completed by assistant/)
+  assert.match(row.children[1].textContent, /Delivered 2027-01-02T14:00:01.000Z/)
+  const raw = row.children[2].textContent
+  assert.match(row.children[1].textContent, /2027-01-02T14:00:01.000Z/)
+  assert.match(raw, /correlation-1/)
+  const detailText = JSON.stringify(row)
+  assert.doesNotMatch(detailText, /owner-secret|agent-secret|private@example/)
+  assert.doesNotMatch(raw, /Waiting for assistant|Assistant is working/)
+  assert.match(row.children[0].textContent, /owner → beta/)
+
+  current.harness.recentDeliveries[0].state = 'unknown'
+  current.tasks[0].state = 'unknown'
+  current.tasks[0].unknownAt = '2027-01-02T14:01:00.000Z'
+  context.expandedTasks.add('task-1')
+  context.renderTaskRoom(current)
+  const uncertain = items.children[0]
+  assert.match(uncertain.children[0].textContent, /Outcome unknown — do not resend; reconnect the original assistant to reconcile/)
+  assert.match(uncertain.children[1].textContent, /Outcome uncertain/)
+})

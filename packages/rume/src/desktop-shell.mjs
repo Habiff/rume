@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 
 import { ensureConfig, isLoopbackHost } from './config.mjs'
 import { RumeClient } from './client.mjs'
+import { explicitQaEnv } from './backends.mjs'
 
 const LOOPBACK_PROTOCOLS = new Set(['http:', 'https:'])
 
@@ -195,11 +196,7 @@ export function createDesktopShell({
     for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE']) {
       if (env[key]) childEnv[key] = env[key]
     }
-    if (env.RUME_REQUIRE_FIXTURE === '1') {
-      for (const key of ['RUME_REQUIRE_FIXTURE', 'HABIFF_RUME_QA', 'HABIFF_RUME_PROFILE']) {
-        if (env[key]) childEnv[key] = env[key]
-      }
-    }
+    Object.assign(childEnv, explicitQaEnv(env))
     const pendingChildState = { exit: null, error: null }
     childState = pendingChildState
     child = spawnImpl(runtimePath, [servePath, '--port', String(config.port), '--host', config.host], {

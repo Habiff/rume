@@ -39,5 +39,8 @@ const installer = join(out,'Rume-Preview-Setup.exe')
 const receipt = { commit, tree, node:process.version, bytes:statSync(installer).size, sha256:createHash('sha256').update(readFileSync(installer)).digest('hex') }
 writeFileSync(join(out,'receipt.json'),JSON.stringify(receipt,null,2))
 console.log(receipt)
+process.env.RUME_QA_COMMIT=commit
+process.env.RUME_QA_TREE=tree
 run('node',join(tools,'previous-fixture.mjs'))
+run('node',join(tools,'rollback-fixture.mjs'))
 run('node',join(tools,'update-smoke.mjs'))

@@ -28,3 +28,6 @@ Thumbs.db
 
 # Installer build workspace
 scripts/packaging/icon-work/
+# .NET build output for native packaging
+scripts/packaging/windows/setup/bin/
+scripts/packaging/windows/setup/obj/

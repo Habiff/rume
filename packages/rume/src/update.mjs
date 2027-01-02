@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { childProcessEnv } from './backends.mjs'
+import { childProcessEnv, explicitQaEnv } from './backends.mjs'
+import { samePathIdentity, validatePreviewActivation } from './update-paths.mjs'
 
 export const REPO = 'Habiff/rume'
 export const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`
@@ -28,20 +29,6 @@ export function compareVersions(a, b) {
   if (!x.pre) return 1
   if (!y.pre) return -1
   return x.pre < y.pre ? -1 : 1
-}
-
-/**
- * Validate the transactional private-preview pointer against the installer's
- * Guid.NewGuid().ToString("N") directory format. Only a new direct child of
- * the same channel root is accepted; separators, traversal and other names
- * never become an active application path.
- */
-export function validatePreviewActivation({ next, oldDir, channelRoot }) {
-  const target = String(next || '').trim()
-  if (!target || target === oldDir || dirname(target) !== channelRoot || !/^[0-9a-f]{32}$/i.test(basename(target))) {
-    throw new Error('Invalid preview activation')
-  }
-  return target
 }
 
 /** Which kind of install is this code running from? */
@@ -335,12 +322,15 @@ export function installPlan({ kind, platform = process.platform, source, root, p
   throw new Error('Rume could not tell how it was installed. Reinstall from https://github.com/Habiff/rume/releases.')
 }
 
-function defaultRun(command, args) {
+function defaultRun(command, args, env = process.env) {
+  // An explicitly requested QA boundary must survive the installer child,
+  // but owner credentials and unrelated parent secrets stay excluded.
+  const qa = explicitQaEnv(env)
   const r = spawnSync(command, args, {
     encoding: 'utf8',
     windowsHide: true,
     timeout: 10 * 60 * 1000,
-    env: childProcessEnv(process.env),
+    env: childProcessEnv(env, qa),
     shell: false,
   })
   return { code: r.status ?? 1, out: `${r.stdout || ''}${r.stderr || ''}`.slice(-2000), error: r.error?.message }
@@ -512,7 +502,7 @@ async function verifyDownloadedAsset({ file, asset, assets, fetchImpl, deps }) {
  */
 export async function runUpdate({ home, dataFile, current, binPath, from, check = false, env = process.env, platform = process.platform, deps = {} }) {
   const log = deps.log || (() => {})
-  const run = deps.run || defaultRun
+  const run = deps.run || ((command, args) => defaultRun(command, args, env))
   const fetchImpl = deps.fetchImpl || fetch
   const install = detectInstall({ binPath, env, platform, exists: deps.exists || existsSync })
   if (install.channel === 'preview') {
@@ -574,8 +564,9 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
   const oldDir = resolve(dirname(binPath || '.'), '..', '..')
   const channelRoot = dirname(oldDir)
   const active = () => readFileSync(join(channelRoot, 'current.txt'),'utf8').trim()
-  if (preview && active() !== oldDir) throw new Error('Inactive preview cannot update the current installation.')
-  if (preview) validatePreviewActivation({ next: oldDir, oldDir: '', channelRoot })
+  const sameActive = (left, right) => left === right || samePathIdentity(left, right, { platform })
+  if (preview && !sameActive(active(), oldDir)) throw new Error('Inactive preview cannot update the current installation.')
+  if (preview) validatePreviewActivation({ next: oldDir, oldDir: '', channelRoot, platform })
   let activated
   let targetBinPath = kind === 'npm' && npmPrefix ? npmLauncherPath({ prefix: npmPrefix, platform }) : binPath
   const targetEnv = npmPrefix ? { ...env, HABIFF_RUME_NPM_PREFIX: npmPrefix } : env
@@ -638,11 +629,11 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
     if (preview) {
       try {
         if (activated && run(source, ['--restore-preview', activated, oldDir]).code !== 0) throw new Error('Could not switch back')
-        if (active() !== oldDir) throw new Error('Unexpected preview pointer')
+        if (!sameActive(active(), oldDir)) throw new Error('Unexpected preview pointer')
         await deps.start({binPath,env})
-        return {ok:false,updated:false,rolledBack:true,reason:why,backup:backup.dir,postFailure:postFailure.dir}
+        return {ok:false,updated:false,rolledBack:true,reason:why,backup:backup.dir,postFailure:postFailure.dir,targetVersion,current,fromKind:originalKind}
       } catch (error) {
-        return {ok:false,updated:false,rolledBack:false,reason:`${why}; ${error.message}`,recovery:recovery()}
+        return {ok:false,updated:false,rolledBack:false,reason:`${why}; ${error.message}`,recovery:recovery(),targetVersion}
       }
     }
     if (kind === 'native') {
@@ -723,7 +714,8 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
   }
   try {
     if (preview) {
-      const next = validatePreviewActivation({ next: active(), oldDir, channelRoot })
+      const pointer = active()
+      const next = validatePreviewActivation({ next: pointer, oldDir, channelRoot, platform })
       activated = next
       const manifest = join(next, 'app', 'package.json')
       if (!existsSync(manifest)) throw new Error('Activated preview is missing its application manifest')

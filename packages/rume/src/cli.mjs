@@ -45,7 +45,7 @@ import {
 } from './clients.mjs'
 import { friendlyError, startMcp } from './mcp.mjs'
 import { hookSnippet, runHook } from './hooks.mjs'
-import { childProcessEnv } from './backends.mjs'
+import { childProcessEnv, explicitQaEnv } from './backends.mjs'
 import { jobWriter, readUpdateJob, runUpdate } from './update.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -353,6 +353,7 @@ async function ensureServer({ home, port, host, env = process.env } = {}) {
     HABIFF_RUME_HOME: home,
     HABIFF_RUME_PORT: String(config.port),
     HABIFF_RUME_HOST: config.host,
+    ...explicitQaEnv(env),
   })
   // The server itself needs its credentials, but no unrelated parent secret.
   envForServer.HABIFF_RUME_OWNER_TOKEN = config.ownerToken
@@ -481,6 +482,7 @@ async function cmdServe(argv, { home, env = process.env } = {}) {
     HABIFF_RUME_HOME: home,
     HABIFF_RUME_PORT: String(config.port),
     HABIFF_RUME_HOST: config.host,
+    ...explicitQaEnv(env),
   })
   envForServer.HABIFF_RUME_OWNER_TOKEN = config.ownerToken
   envForServer.HABIFF_RUME_AGENT_KEY = config.agentKey
@@ -1176,7 +1178,7 @@ async function cmdUpdate(argv, { home, env = process.env } = {}) {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 120000,
-      env: childProcessEnv(env, { HABIFF_RUME_HOME: home, ...(npmPrefix ? { HABIFF_RUME_NPM_PREFIX: npmPrefix } : {}) }),
+      env: childProcessEnv(env, { HABIFF_RUME_HOME: home, ...(npmPrefix ? { HABIFF_RUME_NPM_PREFIX: npmPrefix } : {}), ...explicitQaEnv(env) }),
     })
   }
   // --job-file: the owner room's Update button. Progress goes to that file so

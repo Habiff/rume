@@ -49,6 +49,6 @@ execFileSync('python',['-m','zipfile','-c',zip,...['app','runtime','Rume.exe'].m
 publish(join(dist,'previous-setup'),'-p:AssemblyName=PreviousFixture',`-p:Payload=${zip}`)
 console.log('PASS self-contained previous preview source',previous,tree)
 const installer=join(dist,'previous-setup','PreviousFixture.exe')
-const receipt={commit:previous,tree,node:process.version,bytes:statSync(installer).size,sha256:createHash('sha256').update(readFileSync(installer)).digest('hex')}
+const receipt={commit:previous,tree,appCommit:previous,appTree:tree,installerCommit:process.env.RUME_QA_COMMIT||'unrecorded',installerTree:process.env.RUME_QA_TREE||'unrecorded',bridge:'current-installer-plus-pinned-0.4.0-app',node:process.version,bytes:statSync(installer).size,sha256:createHash('sha256').update(readFileSync(installer)).digest('hex')}
 writeFileSync(join(dist,'previous-setup','receipt.json'),JSON.stringify(receipt,null,2))
 console.log(receipt)

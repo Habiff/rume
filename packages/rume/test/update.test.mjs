@@ -1,7 +1,7 @@
 // Tests for "habiff-rume update" and the owner-room update notice.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -19,9 +19,9 @@ import {
   pickAsset,
   readUpdateJob,
   runUpdate,
-  validatePreviewActivation,
   verifyFileSha256,
 } from '../src/update.mjs'
+import { validatePreviewActivation } from '../src/update-paths.mjs'
 import { startRumeServer } from '../src/server.mjs'
 import { RumeStore } from '../src/store.mjs'
 
@@ -675,4 +675,64 @@ test('preview activation accepts the installer GUID N format and keeps strict ow
   assert.throws(() => validatePreviewActivation({ next: join(root, 'g'.repeat(32)), oldDir, channelRoot: root }), /Invalid preview activation/)
   assert.throws(() => validatePreviewActivation({ next: join(root, 'bad'), oldDir, channelRoot: root }), /Invalid preview activation/)
   assert.throws(() => validatePreviewActivation({ next: join(root, 'child', 'b'.repeat(32)), oldDir, channelRoot: root }), /Invalid preview activation/)
+})
+
+// The legacy updater strips environment variables by default. When QA is
+// explicitly requested, only its isolated marker/profile may cross.
+test('updater child carries only the explicit QA boundary', async () => {
+  const { childProcessEnv, explicitQaEnv } = await import('../src/backends.mjs')
+  const parent = { PATH: '/bin', HABIFF_RUME_QA: '/tmp/RumeQA-1', HABIFF_RUME_PROFILE: '/tmp/RumeQA-1/RumePreview', RUME_REQUIRE_FIXTURE: '1', HABIFF_RUME_OWNER_TOKEN: 'never-copy', OTHER_SECRET: 'never-copy' }
+  const qa = { HABIFF_RUME_QA: parent.HABIFF_RUME_QA, HABIFF_RUME_PROFILE: parent.HABIFF_RUME_PROFILE, RUME_REQUIRE_FIXTURE: '1' }
+  assert.deepEqual(childProcessEnv(parent), { PATH: '/bin' })
+  assert.deepEqual(explicitQaEnv(parent), qa)
+  assert.deepEqual(explicitQaEnv({ ...parent, HABIFF_RUME_QA: '' }), {})
+  assert.deepEqual(explicitQaEnv({ ...parent, RUME_REQUIRE_FIXTURE: '0' }), {})
+  const child = childProcessEnv(parent, qa)
+  assert.equal(child.HABIFF_RUME_QA, parent.HABIFF_RUME_QA)
+  assert.equal(child.HABIFF_RUME_PROFILE, parent.HABIFF_RUME_PROFILE)
+  assert.equal(child.RUME_REQUIRE_FIXTURE, '1')
+  assert.equal(child.HABIFF_RUME_OWNER_TOKEN, undefined)
+  assert.equal(child.OTHER_SECRET, undefined)
+})
+
+test('rollback canonicalizes the restored preview pointer identity', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'rollback-alias-'))
+  const root = join(home, 'Programs', 'RumePreview')
+  mkdirSync(root, { recursive: true })
+  const oldDir = join(root, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+  const next = join(root, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
+  const bin = d => join(d, 'app', 'bin', 'habiff-rume.mjs')
+  for (const d of [oldDir, next]) {
+    mkdirSync(join(d, 'app', 'bin'), { recursive: true })
+    writeFileSync(bin(d), '#!/usr/bin/env node\n')
+  }
+  writeFileSync(join(oldDir, 'app', 'package.json'), JSON.stringify({ version: '0.4.1' }))
+  writeFileSync(join(next, 'app', 'package.json'), JSON.stringify({ version: '0.4.2-rollback.1' }))
+  writeFileSync(join(root, 'current.txt'), oldDir)
+  const starts = []
+  const result = await runUpdate({
+    home,
+    dataFile: join(home, 'data'),
+    current: '0.4.1',
+    binPath: bin(oldDir),
+    platform: 'win32',
+    from: join(home, 'Rume-Preview-Setup.exe'),
+    deps: {
+      checksum: 'a'.repeat(64),
+      verify: async () => true,
+      stop: async () => {},
+      start: async ({ binPath }) => { starts.push(binPath) },
+      doctor: async () => 1,
+      run: (_, args) => {
+        if (args[0] === '--restore-preview') writeFileSync(join(root, 'current.txt'), oldDir)
+        else writeFileSync(join(root, 'current.txt'), next)
+        return { code: 0 }
+      },
+    },
+  })
+  assert.equal(result.rolledBack, true)
+  assert.equal(result.targetVersion, '0.4.2-rollback.1')
+  assert.equal(result.reason, 'doctor reported a failure')
+  assert.deepEqual(starts, [bin(next), bin(oldDir)])
+  assert.equal(readFileSync(join(root, 'current.txt'), 'utf8'), oldDir)
 })

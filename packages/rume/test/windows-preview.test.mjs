@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {detectInstall, runUpdate} from '../src/update.mjs'
+import {validatePreviewActivation} from '../src/update-paths.mjs'
 import {readFileSync,existsSync,cpSync,rmSync} from 'node:fs'
 const read = path => readFileSync(new URL('../../../scripts/packaging/windows/'+path,import.meta.url),'utf8')
 const binPath = 'C:/Users/QA/AppData/Local/Programs/RumePreview/build/app/bin/habiff-rume.mjs'
@@ -47,6 +48,17 @@ test('installed updater smoke uses exact prior source, real CLI health and docto
  assert.match(read('qa-loopback.mjs'),/agent-mail-origin/)
  assert.match(smoke,/await fixture.close\(\)/)
  assert.ok(!build.includes('qa-doctor.mjs'))
+ assert.match(read('rollback-fixture.mjs'),/QA forced target doctor/)
+ assert.ok(!smoke.includes('qa-doctor.mjs'))
+ assert.ok(!read('rollback-fixture.mjs').includes('QA_MARKER'))
+ assert.match(read('rollback-fixture.mjs'),/verify_payload.py/)
+ assert.match(read('setup/Program.cs'),/File\.WriteAllText\(pointer, dir\)/)
+ assert.match(read('previous-fixture.mjs'),/installerCommit/)
+ assert.ok(build.includes('rollback-fixture.mjs'))
+ assert.ok(smoke.includes('path-${label}.json'))
+ assert.match(smoke,/targetVersion,'0.4.2-rollback.1'/)
+ assert.match(smoke,/legacyRollback/)
+ assert.ok(smoke.includes("finalVersion:'0.4.1'"))
 })
 
 test('previous fixture is self-contained without git history',async()=>{

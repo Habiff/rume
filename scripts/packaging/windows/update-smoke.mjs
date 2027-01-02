@@ -1,7 +1,7 @@
 // Actual installed CLI update, health reconnect and rollback on runner5.
 import {execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
-import {copyFileSync,mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs'
+import {mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {qaCommand} from './qa-command.mjs'
@@ -15,8 +15,22 @@ writeFileSync(join(work,'.rume-qa'),'synthetic')
 mkdirSync(join(work,'qa-evidence'),{recursive:true})
 const fixture=await startQaLoopback(work)
 const root=join(work,'Programs','RumePreview'),home=join(work,'RumePreview','data')
+// Redacted path identity evidence: only hashed canonical paths and basenames
+// are retained, so the short/long-alias hypothesis is testable without
+// exposing the runner username or any owner secret.
+const pathEvidence=async(label)=>{
+ const {createHash}=await import('node:crypto')
+ const {realpathSync}=await import('node:fs')
+ const {basename,dirname,join:join2}=await import('node:path')
+ const pointer=join2(root,'current.txt')
+ const value=existsSync(pointer)?readFileSync(pointer,'utf8').trim():''
+ let canonical=''
+ try{canonical=realpathSync(value)}catch{}
+ writeFileSync(join(work,'qa-evidence',`path-${label}.json`),JSON.stringify({pointerPresent:!!value,pointerSha256:createHash('sha256').update(value).digest('hex'),canonicalSha256:createHash('sha256').update(canonical).digest('hex'),pointerBase:basename(value),canonicalBase:basename(canonical),pointerParentSha256:createHash('sha256').update(dirname(value)).digest('hex'),canonicalParentSha256:createHash('sha256').update(dirname(canonical)).digest('hex')},null,2))
+}
+await pathEvidence('before-legacy-update')
 const env={...process.env,HABIFF_RUME_HOME:home,HABIFF_RUME_HOST:'127.0.0.1',RUME_REQUIRE_FIXTURE:'1',HABIFF_RUME_QA:work,HABIFF_RUME_PROFILE:join(work,'RumePreview'),HABIFF_RUME_UPDATE_CHECK:'0',CI:'true'}
-const active=()=>readFileSync(join(root,'current.txt'),'utf8')
+const active=()=>readFileSync(join(root,'current.txt'),'utf8').trim()
 const runtime=()=>join(active(),'runtime','node.exe')
 const bin=()=>join(active(),'app','bin','habiff-rume.mjs')
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
@@ -33,18 +47,22 @@ const run=async(file,args)=>{
 let running
 let client
 const cfg=()=>JSON.parse(readFileSync(join(home,'config.json'),'utf8'))
+const waitReady=async()=>{
+ const {RumeClient}=await load('client')
+ client=new RumeClient(cfg())
+ for(let i=0;i<150;i++){
+  try{const health=await client.health();if(health.ok)return health}catch{}
+  await delay(100)
+ }
+ throw new Error('installed server did not become healthy')
+}
 const start=async()=>{
  assert.equal(running,undefined)
  const {resolveQaConnector}=await load('qa-mode')
  assert.equal(resolveQaConnector(env,{home,profile:env.HABIFF_RUME_PROFILE}).syntheticOrigin,fixture.origin)
  await run(runtime(),[bin(),'start','--json','--no-open'])
- const {RumeClient}=await load('client')
- client=new RumeClient(cfg())
- for(let i=0;i<150;i++){
-  try{if((await client.health()).ok)return}catch{}
-  await delay(100)
- }
- throw new Error('installed server did not become healthy')
+ running=true
+ await waitReady()
 }
 const stop=async()=>{
  if(!running)return
@@ -63,29 +81,40 @@ try{
  const message=await client.request('POST','/api/messages',{body:{text:'update keeps data',channel:'general',from:'helper'},auth:'agent'})
  const saved={ownerToken:cfg().ownerToken,agentKey:cfg().agentKey,url:cfg().url,messageId:message.message.id}
  const expected=(name)=>JSON.parse(readFileSync(join(DIST,name,'receipt.json'),'utf8'))
- const expectedCurrent=expected('private-preview'),expectedPrevious=expected('previous-setup')
+ const expectedCurrent=expected('private-preview'),expectedPrevious=expected('previous-setup'),expectedRollback=expected('rollback-setup')
+ const rollbackInstaller=join(DIST,'rollback-setup','Rume-Rollback-Setup.exe')
+ // The genuine 0.4.0 updater must roll back through the repaired installer
+ // before the same genuine 0.4.0 app upgrades to the 0.4.1 bridge.
+ const legacyRollback=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256])).stdout)
+ assert.equal(legacyRollback.rolledBack,true)
+ assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.0')
+ await waitReady()
+ assert.equal((await client.health()).version,'0.4.0')
+ assert.equal((await client.search({query:'update keeps data'})).results[0].id,saved.messageId)
+ console.log('PASS genuine 0.4.0 updater rolls back through repaired bridge')
  const installer=join(DIST,'private-preview','Rume-Preview-Setup.exe')
  const result=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',installer,'--checksum',expectedCurrent.sha256])).stdout)
  assert.equal(result.updated,true)
  assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.1')
- await start()
+ await waitReady()
  assert.equal((await client.health()).version,'0.4.1')
  assert.equal((await client.search({query:'update keeps data'})).results[0].id,saved.messageId)
  assert.deepEqual({ownerToken:cfg().ownerToken,agentKey:cfg().agentKey,url:cfg().url},{ownerToken:saved.ownerToken,agentKey:saved.agentKey,url:saved.url})
  console.log('PASS actual 0.4.0 to 0.4.1 update, health reconnect, same data and keys')
  await stop()
- // A copied QA CLI wrapper fails only the target doctor. No production change.
- copyFileSync(join(ROOT,'scripts','packaging','windows','test-fixtures','qa-doctor.mjs'),join(active(),'app','src','qa-doctor.mjs'))
- const previousInstaller=join(DIST,'previous-setup','PreviousFixture.exe')
- const rolled=JSON.parse((await run(runtime(),[join(active(),'app','src','qa-doctor.mjs'),'update','--json','--from',previousInstaller,'--checksum',expectedPrevious.sha256])).stdout)
+ // The repaired 0.4.1 updater must roll back from the QA-only target.
+ const rolled=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256])).stdout)
  assert.equal(rolled.rolledBack,true)
- assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.0')
- await start()
- assert.equal((await client.health()).version,'0.4.0')
+ assert.equal(rolled.targetVersion,'0.4.2-rollback.1')
+ assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.1')
+ await waitReady()
+ assert.equal((await client.health()).version,'0.4.1')
  assert.equal((await client.search({query:'update keeps data'})).results[0].id,saved.messageId)
  assert.deepEqual({ownerToken:cfg().ownerToken,agentKey:cfg().agentKey,url:cfg().url},{ownerToken:saved.ownerToken,agentKey:saved.agentKey,url:saved.url})
- console.log('PASS forced target doctor failure restores 0.4.0, health reconnect and same data')
- writeFileSync(join(work,'update-receipt.json'),JSON.stringify({updated:result,rollback:rolled,finalVersion:'0.4.0',currentInstaller:expectedCurrent,previousInstaller:expectedPrevious,syntheticOriginProvisioned:true,qaOutsideInstalledApps:true},null,2))
+ console.log('PASS forced target doctor failure restores 0.4.1, health reconnect and same data')
+ await pathEvidence('after-legacy-update')
+ await pathEvidence('after-rollback')
+ writeFileSync(join(work,'update-receipt.json'),JSON.stringify({updated:result,rollback:rolled,finalVersion:'0.4.1',currentInstaller:expectedCurrent,previousInstaller:expectedPrevious,legacyRollback,rollbackInstaller:expectedRollback,installerTargetVersion:result.targetVersion,rollbackTargetVersion:rolled.targetVersion,syntheticOriginProvisioned:true,qaOutsideInstalledApps:true,legacyBridge:{appCommit:'e921b0674bc69aa7b220da5805f86995afec6f8b',appTree:'f08a7b500292fa96b0a2979e29c55f02134d93a1',installerCommit:expectedPrevious.installerCommit,installerTree:expectedPrevious.installerTree,legacyRollback:legacyRollback.rolledBack===true}},null,2))
  await stop()
 }finally{
  await stop()

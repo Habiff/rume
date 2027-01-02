@@ -56,6 +56,16 @@ const forbiddenEnvKey = (key) => {
  * environment on top, and may name additional variables in `inheritEnv` when
  * a backend truly needs them. Rume's owner token is always removed.
  */
+
+// Only a caller that already has the complete synthetic QA boundary may pass
+// it to a child. This is deliberately inert for normal customer environments.
+export function explicitQaEnv(source = {}) {
+  if (source.RUME_REQUIRE_FIXTURE !== '1') return {}
+  const qa = typeof source.HABIFF_RUME_QA === 'string' ? source.HABIFF_RUME_QA : ''
+  const profile = typeof source.HABIFF_RUME_PROFILE === 'string' ? source.HABIFF_RUME_PROFILE : ''
+  if (!qa || !profile) return {}
+  return { HABIFF_RUME_QA: qa, HABIFF_RUME_PROFILE: profile, RUME_REQUIRE_FIXTURE: '1' }
+}
 export function childProcessEnv(source = process.env, explicit = {}, inheritEnv = []) {
   const env = {}
   const input = source && typeof source === 'object' ? source : {}

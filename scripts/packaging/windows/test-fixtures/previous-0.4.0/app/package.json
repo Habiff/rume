@@ -1,0 +1,50 @@
+{
+  "name": "habiff-rume",
+  "version": "0.4.0",
+  "description": "Rume — local chat for coding agents. One local server, any MCP agent, no Docker.",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "bin": {
+    "habiff-rume": "bin/habiff-rume.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "desktop",
+    "skill",
+    "README.md",
+    "LICENSE",
+    "LICENSE-FULL",
+    "COMMERCIAL.md"
+  ],
+  "scripts": {
+    "test": "node --import ../../scripts/test-env.mjs --test test/server.test.mjs test/bridge.test.mjs test/reach.test.mjs test/update.test.mjs test/delivery.test.mjs test/tasks.test.mjs test/dependable-wake.test.mjs test/harness-contract.test.mjs test/harness-event-wake.test.mjs test/harness-event-wake-session.test.mjs test/harness-event-wake-persistence.test.mjs test/harness-event-wake-process-restart.test.mjs test/harness-event-wake-residual.test.mjs test/harness-event-wake-session-residual.test.mjs test/consumer-delivery-proof.test.mjs test/desktop-shell.test.mjs test/desktop-launch.test.mjs test/desktop-lifecycle.test.mjs test/webview-process-adapter.test.mjs test/synthetic-installed-lifecycle.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "keywords": [
+    "ai-agents",
+    "coding-agents",
+    "mcp",
+    "agent-communication",
+    "local-first",
+    "codex",
+    "claude-code",
+    "gemini-cli",
+    "habiff"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Habiff/rume.git",
+    "directory": "packages/rume"
+  },
+  "homepage": "https://habiff.si/rume",
+  "bugs": {
+    "url": "https://github.com/Habiff/rume/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

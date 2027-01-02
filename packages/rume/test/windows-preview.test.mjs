@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {detectInstall, runUpdate} from '../src/update.mjs'
-import {readFileSync} from 'node:fs'
+import {readFileSync,existsSync,cpSync,rmSync} from 'node:fs'
 const read = path => readFileSync(new URL('../../../scripts/packaging/windows/'+path,import.meta.url),'utf8')
 const binPath = 'C:/Users/QA/AppData/Local/Programs/RumePreview/build/app/bin/habiff-rume.mjs'
 test('preview cannot use stable feed or an arbitrary stable installer',async()=>{
@@ -17,6 +17,7 @@ test('installed owner sends via WebView input, not owner API',()=>{
 })
 import {mkdtempSync,writeFileSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {tmpdir} from 'node:os'
 test('preview doctor sees staged target; failure restores original before restarting',async()=>{
  const home=mkdtempSync(join(tmpdir(),'preview-'))
@@ -34,8 +35,30 @@ test('installed updater smoke uses exact prior source, real CLI health and docto
  const previous=read('previous-fixture.mjs')
  const build=read('native-build.mjs')
  for(const token of ["'update'","'--checksum'","client.health()","'0.4.1'","'0.4.0'",'rolledBack','update keeps data']) assert.ok(smoke.includes(token))
- assert.match(previous,/git.*archive.*previous.*packages\/rume/)
+ assert.match(previous,/cpSync\(fixture,join\(stage,'app'\)/)
+ assert.match(previous,/assert.equal\(process.platform,'win32'/)
  assert.ok(build.includes('previous-fixture.mjs'))
  assert.ok(build.includes('update-smoke.mjs'))
  assert.ok(!build.includes('qa-doctor.mjs'))
+})
+
+test('previous fixture is self-contained without git history',async()=>{
+ const {execFileSync}=await import('node:child_process')
+ const isolated=mkdtempSync(join(tmpdir(),'rume-266-shallow-'))
+ execFileSync('git',['clone','--quiet','--no-local','--depth=1','--branch','qa/rume-0.4.1-update-20270102','--single-branch',process.cwd(),isolated])
+ rmSync(join(isolated,'.git','objects','info','alternates'),{force:true})
+ const previous='e921b0674bc69aa7b220da5805f86995afec6f8b'
+ const git=(...args)=>execFileSync('git',['-C',isolated,...args],{encoding:'utf8'}).trim()
+ assert.throws(()=>git('cat-file','-e',previous+'^{commit}'),'base object must actually be absent')
+ cpSync(new URL('../../../scripts/packaging/windows/previous-fixture.mjs',import.meta.url),join(isolated,'scripts/packaging/windows/previous-fixture.mjs'))
+ cpSync(new URL('../../../scripts/packaging/windows/test-fixtures/previous-0.4.0',import.meta.url),join(isolated,'scripts/packaging/windows/test-fixtures/previous-0.4.0'),{recursive:true})
+ const out=mkdtempSync(join(tmpdir(),'rume-266-out-'))
+ const env={...process.env,RUME_QA_PREVIOUS_STAGE_ONLY:'1',RUME_QA_PREVIOUS_COMMIT:previous,RUME_QA_PREVIOUS_TREE:'f08a7b500292fa96b0a2979e29c55f02134d93a1',RUME_QA_DIST:out}
+ const script=join(isolated,'scripts/packaging/windows/previous-fixture.mjs')
+ const output=execFileSync(process.execPath,[script],{cwd:isolated,env,encoding:'utf8'})
+ const metadata=JSON.parse(readFileSync(join(out,'previous-stage','app','build.json'),'utf8'))
+ assert.equal(metadata.commit,previous)
+ assert.equal(metadata.tree,'f08a7b500292fa96b0a2979e29c55f02134d93a1')
+ assert.equal(JSON.parse(readFileSync(join(out,'previous-stage','app','package.json'))).version,'0.4.0')
+ assert.match(output,/self-contained/)
 })

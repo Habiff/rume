@@ -1,0 +1,1361 @@
+import { saveInbox } from './practice-inbox.mjs'
+import { createFleetConnector, FleetConnectorError, AGENT_MAIL_ENDPOINT, AGENT_MAIL_PROJECT } from './fleet-connector.mjs'
+import { taskRequest } from './task-api.mjs'
+import { createHarness, HARNESS_CONTRACT_VERSION } from './harness.mjs'
+// Rume HTTP server: owner API, agent API, SSE stream, and static owner room.
+// Zero runtime dependencies. Built with node:http.
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { connectAgent, detectAgents } from './clients.mjs'
+import { RumeClient } from './client.mjs'
+import { RumeBridge, respondMcp } from './mcp.mjs'
+import {
+  createWaker,
+  loadWakeConfig,
+  removeWakeEntry,
+  saveWakeConfig,
+  wakeFile,
+} from './wake.mjs'
+import { normalizeWakeMode, normalizeWakeConfig, sanitizeWakeConfig, wakeModeFor, WAKE_MODES } from './delivery.mjs'
+import { childProcessEnv } from './backends.mjs'
+import { JOB_FILE, REPO, buildCommit, cachedUpdateCheck, compareVersions, detectInstall, jobWriter, readUpdateCache, readUpdateJob } from './update.mjs'
+import {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  SERVICE,
+  loadConfig,
+  validateAgentName,
+  normalizeHost,
+  normalizePort,
+  saveConfig,
+} from './config.mjs'
+import {
+  DEFAULT_AGENT_DELIVERY_LIMIT,
+  DEFAULT_AGENT_DELIVERY_WINDOW_MS,
+  DEFAULT_ONLINE_WINDOW_MS,
+  DEFAULT_PAIR_LIMIT,
+  DEFAULT_PAIR_WINDOW_MS,
+  RumeError,
+  RumeStore,
+} from './store.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const PUBLIC_DIR = join(HERE, '..', 'public')
+const BIN_PATH = join(HERE, '..', 'bin', 'habiff-rume.mjs')
+const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+export const VERSION = PKG.version
+
+const MAX_BODY_BYTES = 1024 * 1024
+const CSP =
+  "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; script-src 'self'"
+
+const STATIC_FILES = {
+  '/': { file: 'index.html', type: 'text/html; charset=utf-8', csp: true, cache: 'no-store' },
+  '/index.html': { file: 'index.html', type: 'text/html; charset=utf-8', csp: true, cache: 'no-store' },
+  '/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+  '/delivery-status.js': { file: 'delivery-status.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+  '/connection-guide.js': { file: 'connection-guide.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+  '/delivery.js': { file: 'delivery.js', type: 'text/javascript; charset=utf-8', cache: 'no-cache' },
+  '/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', cache: 'no-cache' },
+  '/favicon.svg': { file: 'favicon.svg', type: 'image/svg+xml', cache: 'public, max-age=3600' },
+  '/rume-mark.svg': { file: 'rume-mark.svg', type: 'image/svg+xml', cache: 'public, max-age=3600' },
+}
+
+function envInt(value, fallback, min = 1) {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n < min) return fallback
+  return Math.trunc(n)
+}
+
+function securityHeaders() {
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+  }
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    ...securityHeaders(),
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  })
+  res.end(body)
+}
+
+function sendError(res, status, message, code) {
+  sendJson(res, status, code ? { error: message, code } : { error: message })
+}
+
+function sendText(res, status, text, type = 'text/plain; charset=utf-8') {
+  res.writeHead(status, {
+    ...securityHeaders(),
+    'Content-Type': type,
+    'Content-Length': Buffer.byteLength(text),
+    'Cache-Control': 'no-store',
+  })
+  res.end(text)
+}
+
+function tokenMatches(expected, given) {
+  if (!expected || !given) return false
+  const a = createHash('sha256').update(String(expected)).digest()
+  const b = createHash('sha256').update(String(given)).digest()
+  return timingSafeEqual(a, b)
+}
+
+function readBearer(req) {
+  const header = req.headers.authorization
+  if (typeof header !== 'string') return ''
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim())
+  return match ? match[1].trim() : ''
+}
+
+export function isLoopbackAddress(value) {
+  const address = String(value || '').trim().toLowerCase().replace(/^\[|\]$/g, '')
+  return (
+    address === 'localhost' ||
+    address === '::1' ||
+    address === '127.0.0.1' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(address) ||
+    address === '::ffff:127.0.0.1'
+  )
+}
+
+function hmacProof(ownerToken, challenge, instanceId) {
+  return createHmac('sha256', String(ownerToken)).update(`${challenge}:${instanceId}`).digest('hex')
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    let failed = false
+    const fail = (error) => {
+      if (failed) return
+      failed = true
+      reject(error)
+    }
+    req.on('data', (chunk) => {
+      if (failed) return
+      size += chunk.length
+      if (size > MAX_BODY_BYTES) {
+        fail(new RumeError('Request body is too large.', 413, 'body-too-large'))
+        req.resume()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('error', () => fail(new RumeError('Could not read the request body.', 400, 'body-read-failed')))
+    req.on('aborted', () => fail(new RumeError('Request was aborted.', 400, 'request-aborted')))
+    req.on('end', () => {
+      if (failed) return
+      const raw = Buffer.concat(chunks).toString('utf8').trim()
+      if (!raw) return resolve({})
+      let parsed
+      try {
+        parsed = JSON.parse(raw)
+      } catch {
+        return reject(new RumeError('Request body must be valid JSON.', 400, 'invalid-json'))
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return reject(new RumeError('Request body must be a JSON object.', 400, 'invalid-body'))
+      }
+      resolve(parsed)
+    })
+  })
+}
+
+/**
+ * Start the Rume HTTP server.
+ *
+ * @param {object} options
+ * @param {string} options.ownerToken  Required. Bearer token for owner endpoints.
+ * @param {string} options.agentKey    Required. Bearer token for agent endpoints.
+ * @param {string} [options.home]      Rume home directory (data file sits inside it).
+ * @param {string} [options.userHome]  User home for client app detection (tests override it).
+ * @param {string} [options.dataFile]  Explicit data file path (overrides home).
+ * @param {number} [options.port]      Port to bind. 0 picks a free port. Default 4177.
+ * @param {string} [options.host]      Bind address. Default 127.0.0.1.
+ * @param {number} [options.pairLimit]
+ * @param {number} [options.pairWindowMs]
+ * @param {number} [options.agentDeliveryLimit]
+ * @param {number} [options.agentDeliveryWindowMs]
+ * @param {number} [options.onlineWindowMs]
+ * @param {() => number} [options.now]
+ * @param {(message: string) => void} [options.logger]
+ */
+export async function startRumeServer(options = {}) {
+  const env = options.env || process.env
+  const ownerToken = typeof options.ownerToken === 'string' ? options.ownerToken : ''
+  const agentKey = typeof options.agentKey === 'string' ? options.agentKey : ''
+  if (!ownerToken || !agentKey) throw new Error('Rume needs both an owner token and an agent key.')
+  if (ownerToken === agentKey) throw new Error('The owner token and agent key must be different values.')
+
+  const home = options.home || null
+  const userHome = options.userHome || homedir()
+  const dataFile = options.dataFile || (home ? join(home, 'rume-data.json') : '')
+  if (!dataFile) throw new Error('Rume needs a home directory or data file path.')
+
+  const version = options.version || VERSION
+  const bindHost = options.host || env.HABIFF_RUME_HOST || DEFAULT_HOST
+  // Tests may bind port 0 for an ephemeral port; everything else is validated.
+  const rawPort = options.port ?? env.HABIFF_RUME_PORT ?? DEFAULT_PORT
+  const port = Number(rawPort) === 0 && rawPort !== '' && rawPort !== null && typeof rawPort !== 'boolean' ? 0 : normalizePort(rawPort)
+
+  const pairLimit = envInt(options.pairLimit ?? env.HABIFF_RUME_PAIR_LIMIT, DEFAULT_PAIR_LIMIT, 1)
+  const pairWindowMs = envInt(
+    options.pairWindowMs ?? env.HABIFF_RUME_PAIR_WINDOW_MS,
+    DEFAULT_PAIR_WINDOW_MS,
+    1,
+  )
+  const agentDeliveryLimit = envInt(options.agentDeliveryLimit, DEFAULT_AGENT_DELIVERY_LIMIT, 1)
+  const agentDeliveryWindowMs = envInt(options.agentDeliveryWindowMs, DEFAULT_AGENT_DELIVERY_WINDOW_MS, 1)
+  const onlineWindowMs = envInt(options.onlineWindowMs, DEFAULT_ONLINE_WINDOW_MS, 1)
+  const logger = typeof options.logger === 'function' ? options.logger : () => {}
+  const startedAt = new Date().toISOString()
+
+  // Per-agent keys bind a token to one agent name (remote and cloud agents).
+  // The shared agentKey keeps working for local bridges.
+  const agentKeys = new Map()
+  for (const [name, key] of Object.entries(options.agentKeys || {})) {
+    if (typeof key === 'string' && key && key !== ownerToken && key !== agentKey) {
+      validateAgentName(name)
+      if ([...agentKeys.values()].includes(key)) throw new Error('Per-agent keys must be unique.')
+      agentKeys.set(name, key)
+    }
+  }
+
+  let broadcast = () => {}
+  let waker = null
+  let practiceConnected = false
+  let store = null
+  const connectorControllers = new Set()
+  const wakePath = options.wakeFile || wakeFile(home)
+  const wakeConfigSnapshot = () => {
+    const saved = home ? loadWakeConfig(wakePath) : { agents: {} }
+    const inline = options.wake && typeof options.wake === 'object' ? options.wake : null
+    if (!inline) return normalizeWakeConfig(saved)
+    const savedAgents = saved.agents || {}
+    const inlineAgents = inline.agents || {}
+    const agents = {}
+    for (const name of new Set([...Object.keys(savedAgents), ...Object.keys(inlineAgents)])) {
+      agents[name] = { ...(savedAgents[name] || {}), ...(inlineAgents[name] || {}) }
+    }
+    return normalizeWakeConfig({
+      ...saved,
+      ...inline,
+      agents,
+      backends: { ...(saved.backends || {}), ...(inline.backends || {}) },
+    })
+  }
+  const ensureWakeFile = () => {
+    if (!home) return
+    try {
+      if (!existsSync(wakePath)) saveWakeConfig(wakePath, wakeConfigSnapshot())
+    } catch (error) {
+      logger(`could not create wake.json: ${error?.message || error}`)
+    }
+  }
+  ensureWakeFile()
+
+  store = new RumeStore({
+    file: dataFile,
+    pairLimit,
+    pairWindowMs,
+    agentDeliveryLimit,
+    agentDeliveryWindowMs,
+    onlineWindowMs,
+    now: options.now,
+    onChange: () => broadcast(),
+    isWakeable: (name) => !!waker?.isWakeable(name),
+    resolveWakeMode: (name) => (store ? wakeModeFor(wakeConfigSnapshot(), name) : null),
+    onThreadResolved: (threadId) => waker?.cancelThread?.(threadId),
+    onTasksChanged: (tasks) => waker?.onTasks?.(tasks),
+  })
+  if (options.wake !== false) {
+    waker = createWaker({
+      store,
+      file: wakePath,
+      config: typeof options.wake === 'object' && options.wake ? options.wake : undefined,
+      logDir: home ? join(home, 'wake-logs') : '',
+      logger,
+      spawnImpl: options.spawnImpl,
+      fetchImpl: options.fetchImpl,
+      env,
+      backendImpl: options.backendImpl,
+    })
+    store.onDeliveries = (deliveries) => waker.onDeliveries(deliveries)
+    store.onTasksChanged = (tasks) => waker.onTasks(tasks)
+  }
+  store.resolveWakeMode = (name) => {
+    const agent = store.data.agents[name]
+    if (agent?.archived) return 'off'
+    if (agent?.wakeMode) return agent.wakeMode
+    return wakeModeFor(wakeConfigSnapshot(), name)
+  }
+  const mcpSessions = new Map()
+  const harness = createHarness({
+    store,
+    keys: agentKeys,
+    grants: options.taskScopes || {},
+    taskRequest,
+    now: () => store.now(),
+  })
+  const harnessEnabled = options.harness !== false
+  if (harnessEnabled) {
+    store.onTasksChanged = (tasks) => {
+      waker?.onTasks?.(tasks)
+      try { harness.onTasks(tasks) } catch (error) { logger(`harness event failed: ${error?.message || error}`) }
+    }
+    harness.sweep()
+  }
+
+  const sseClients = new Set()
+  const maxSseClients = envInt(options.maxSseClients, 20, 1)
+  const maxSseBufferedBytes = envInt(options.maxSseBufferedBytes, 1024 * 1024, 1024)
+  const maxLongPolls = envInt(options.maxLongPolls, 50, 1)
+  const maxLongPollsPerAgent = envInt(options.maxLongPollsPerAgent, 10, 1)
+  let activeLongPolls = 0
+  const longPollsByAgent = new Map()
+  const instanceId = randomUUID()
+
+  function challengeProof(challenge) {
+    if (typeof challenge !== 'string' || !/^[A-Za-z0-9_-]{20,128}$/.test(challenge)) return null
+    return hmacProof(ownerToken, challenge, instanceId)
+  }
+
+  function writeStateEvent(res, seq) {
+    res.write(`event: state\ndata: ${JSON.stringify({ seq })}\n\n`)
+    return res.writableLength || 0
+  }
+
+  broadcast = () => {
+    for (const client of [...sseClients]) {
+      try {
+        if (writeStateEvent(client.res, store.seq) > maxSseBufferedBytes) {
+          cleanupSse(client)
+          try { client.res.end() } catch {}
+        }
+      } catch {
+        cleanupSse(client)
+      }
+    }
+  }
+
+  function cleanupSse(client) {
+    if (!client) return
+    clearInterval(client.timer)
+    sseClients.delete(client)
+  }
+
+  function handleEvents(req, res) {
+    if (sseClients.size >= maxSseClients) {
+      sendError(res, 429, 'Too many owner-room event streams. Close another room tab and retry.', 'sse-limit')
+      return
+    }
+    res.writeHead(200, {
+      ...securityHeaders(),
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    })
+    res.flushHeaders?.()
+    req.socket?.setNoDelay?.(true)
+    req.socket?.setTimeout?.(0)
+    const client = { res, timer: null }
+    sseClients.add(client)
+    const cleanup = () => cleanupSse(client)
+    req.on('close', cleanup)
+    res.on('close', cleanup)
+    res.on('error', cleanup)
+    try {
+      writeStateEvent(res, store.seq)
+    } catch {
+      cleanup()
+      return
+    }
+    client.timer = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n')
+      } catch {
+        cleanup()
+      }
+    }, 15000)
+    client.timer.unref?.()
+  }
+
+  function serveStatic(req, res, method, path) {
+    const entry = STATIC_FILES[path]
+    if (!entry) return false
+    let body
+    try {
+      body = readFileSync(join(PUBLIC_DIR, entry.file))
+    } catch {
+      sendText(res, 404, 'Not found.')
+      return true
+    }
+    const headers = {
+      ...securityHeaders(),
+      'Content-Type': entry.type,
+      'Content-Length': body.length,
+      'Cache-Control': entry.cache || 'no-store',
+    }
+    if (entry.csp) headers['Content-Security-Policy'] = CSP
+    // Static files are public. Owner API access requires the private owner
+    // token; loopback or a local proxy is not proof of identity.
+    res.writeHead(200, headers)
+    res.end(method === 'HEAD' ? undefined : body)
+    return true
+  }
+
+  function boundAddress() {
+    const address = server.address()
+    const actual = typeof address === 'object' && address ? address.port : port
+    return { port: actual, base: `http://${normalizeHost(bindHost)}:${actual}` }
+  }
+
+  function publicClients() {
+    return detectAgents({ home: userHome }).map(({ id, label, name, config, detected, connected }) => ({
+      id,
+      label,
+      name,
+      config,
+      detected,
+      connected,
+    }))
+  }
+
+  let updateCheck = options.updateCheck !== false
+  let commit
+  function buildCommitOnce() {
+    if (commit === undefined) commit = options.commit !== undefined ? options.commit : buildCommit({ binPath: BIN_PATH, env })
+    return commit
+  }
+  async function updatePayload({ force = false, cacheOnly = false } = {}) {
+    const rumeHomeDir = home || dirname(dataFile)
+    const envOff = ['1', 'true'].includes(String(env.HABIFF_RUME_NO_UPDATE_CHECK || '').toLowerCase())
+    const dailyCheck = updateCheck && !envOff
+    let check
+    if (force || (dailyCheck && !cacheOnly)) {
+      check = await cachedUpdateCheck({ home: rumeHomeDir, current: version, fetchImpl: options.fetchImpl || fetch, enabled: true, force })
+    } else {
+      const cache = readUpdateCache(rumeHomeDir) || {}
+      check = {
+        current: version,
+        latest: cache.latest || null,
+        url: cache.url || null,
+        checkedAt: cache.checkedAt || null,
+        error: cache.error || null,
+        available: !!cache.latest && compareVersions(cache.latest, version) > 0,
+      }
+    }
+    return {
+      ...check,
+      enabled: dailyCheck,
+      dailyCheck,
+      dailyCheckLockedByEnv: envOff,
+      current: version,
+      commit: buildCommitOnce(),
+      install: detectInstall({ binPath: BIN_PATH, env }).kind,
+      releasesUrl: `https://github.com/${REPO}/releases`,
+      job: readUpdateJob(rumeHomeDir),
+    }
+  }
+
+  function settingsPayload() {
+    const { port: actualPort, base } = boundAddress()
+    const loopback = isLoopbackAddress(bindHost)
+    const ownerLink = `${base}/#${encodeURIComponent(ownerToken)}`
+    const dataDir = dirname(dataFile)
+    return {
+      ok: true,
+      service: SERVICE,
+      version,
+      host: bindHost,
+      port: actualPort,
+      url: base,
+      loopback,
+      ownerUrl: ownerLink,
+      agentKey,
+      home: home || dataDir,
+      dataDir,
+      dataFile,
+      configPath: home ? join(home, 'config.json') : null,
+      logPath: home ? join(home, 'rume.log') : null,
+      wakePath,
+      delivery: {
+        config: sanitizeWakeConfig(wakeConfigSnapshot()),
+        agents: store.listAgents().map((a) => ({
+          name: a.name,
+          mode: store.resolveWakeMode(a.name),
+          wakeModeExplicit: !!a.wakeModeExplicit,
+          backend: a.backend || '',
+          live: !!a.live,
+          liveAt: a.liveAt || null,
+          meter: a.meter,
+        })),
+        meter: store.data.meter,
+      },
+      startedAt,
+      pid: process.pid,
+      setupCommand: 'habiff-rume setup --connect-agents',
+      manualCommand: 'habiff-rume mcp --name codex-api --project "Orders API" --task "Receipt total"',
+      clients: publicClients(),
+    }
+  }
+
+  const server = createServer((req, res) => {
+    handleRequest(req, res).catch((error) => {
+      if (res.headersSent) {
+        try {
+          res.end()
+        } catch {
+          // Connection is already gone.
+        }
+        return
+      }
+      if (error instanceof RumeError) {
+        sendError(res, error.status, error.message, error.code)
+        return
+      }
+      logger('request failed: internal error')
+      sendError(res, 500, 'Rume hit an unexpected error. Check the server log.', 'internal-error')
+    })
+  })
+
+  server.on('clientError', (error, socket) => {
+    if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n')
+    else socket.destroy()
+  })
+
+  async function handleMcp(req, res, method, url) {
+    const relay = url.pathname === '/relay/mcp'
+    if (relay && (env.HABIFF_RUME_TASK_RELAY !== '1' || !isLoopbackAddress(bindHost) ||
+        !isLoopbackAddress(req.socket.remoteAddress) || req.headers.origin || url.search)) {
+      return sendError(res, 403, 'Private relay unavailable.', 'relay-disabled')
+    }
+    const token = readBearer(req)
+    let name = ''
+    let key = ''
+    for (const [agentName, agentToken] of agentKeys) {
+      if (tokenMatches(agentToken, token)) {
+        name = agentName
+        key = agentToken
+        break
+      }
+    }
+    if (!relay && !name && tokenMatches(agentKey, token)) {
+      key = agentKey
+      name = String(req.headers['x-rume-agent'] || url.searchParams.get('agent') || '').trim().toLowerCase()
+      if (!name) return sendError(res, 400, 'Name the agent with ?agent=<name> or an X-Rume-Agent header.', 'agent-required')
+    }
+    if (!key) return sendError(res, 401, 'Unauthorized. Send Authorization: Bearer <agent key>.', 'unauthorized')
+    if (method === 'GET') {
+      res.writeHead(405, { ...securityHeaders(), Allow: 'POST, DELETE' })
+      return res.end()
+    }
+    const sessionId = String(req.headers['mcp-session-id'] || '')
+    if (method === 'DELETE') {
+      const session = mcpSessions.get(sessionId)
+      if (!session) return sendError(res, 404, 'MCP session not found.', 'session-not-found')
+      if ((session.relay !== relay || session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
+      session.bridge.close()
+      mcpSessions.delete(sessionId)
+      res.writeHead(204, securityHeaders())
+      return res.end()
+    }
+    if (method !== 'POST') return sendError(res, 405, `Method ${method} is not allowed.`, 'method-not-allowed')
+    const body = await readJsonBody(req).catch((error) => {
+      throw error
+    })
+    if (relay && (!['initialize', 'notifications/initialized', 'ping', 'tools/list', 'tools/call'].includes(body.method) ||
+        (body.method === 'tools/call' && body.params?.name !== 'rume_task'))) {
+      return sendError(res, 403, 'Relay accepts task tools only.', 'relay-forbidden')
+    }
+    let session = sessionId ? mcpSessions.get(sessionId) : null
+    if (sessionId && !session) return sendError(res, 404, 'MCP session not found.', 'session-not-found')
+    if (session && (session.relay !== relay || session.name !== name || session.bound !== (key !== agentKey))) return sendError(res, 403, 'This session belongs to another agent.', 'agent-key-mismatch')
+    let newSession = ''
+    if (!session) {
+      const profile = {
+        name,
+        project: String(req.headers['x-rume-project'] || url.searchParams.get('project') || '').slice(0, 80),
+        task: String(req.headers['x-rume-task'] || url.searchParams.get('task') || '').slice(0, 120),
+        client: String(req.headers['x-rume-client'] || url.searchParams.get('client') || 'remote-mcp').slice(0, 40),
+      }
+      const client = new RumeClient({ url: boundAddress().base, agentKey: key })
+      session = { name, relay, bound: key !== agentKey, bridge: new RumeBridge({ client, profile, version, log: logger }), lastUsed: Date.now() }
+      newSession = randomUUID()
+      mcpSessions.set(newSession, session)
+    }
+    session.lastUsed = Date.now()
+    const reply = await respondMcp(session.bridge, body, { version })
+    if (relay && body.method === 'tools/list' && reply?.result?.tools) {
+      reply.result.tools = reply.result.tools.filter(tool => tool.name === 'rume_task')
+    }
+    const headers = { ...securityHeaders(), 'Cache-Control': 'no-store' }
+    if (newSession) headers['Mcp-Session-Id'] = newSession
+    if (!reply) {
+      res.writeHead(202, headers)
+      return res.end()
+    }
+    const text = JSON.stringify(reply)
+    res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(text) })
+    res.end(text)
+  }
+
+  const deadlines = setInterval(() => {
+    try { store.reconcileTasks() } catch { logger('Task deadline persistence failed; will retry.') }
+  }, 1000)
+  deadlines.unref()
+  const sessionSweep = setInterval(() => {
+    const cutoff = Date.now() - 60 * 60 * 1000
+    for (const [id, session] of mcpSessions) {
+      if (session.lastUsed < cutoff) {
+        session.bridge.close()
+        mcpSessions.delete(id)
+      }
+    }
+  }, 5 * 60 * 1000)
+  sessionSweep.unref?.()
+
+  async function handleRequest(req, res) {
+    const method = String(req.method || 'GET').toUpperCase()
+    let url
+    try {
+      url = new URL(req.url || '/', 'http://127.0.0.1')
+    } catch {
+      sendError(res, 400, 'Bad request URL.', 'bad-url')
+      return
+    }
+    const path = url.pathname
+
+    // Public health deliberately has no PID and no proof. Anything that sends
+    // owner credentials or signals a process must pass the challenge first.
+    if (path === '/api/health') {
+      if (method !== 'GET' && method !== 'HEAD') return sendError(res, 405, `Method ${method} is not allowed.`, 'method-not-allowed')
+      return sendJson(res, 200, { ok: true, service: SERVICE, version, startedAt, instanceId })
+    }
+
+    if (path === '/api/identity/challenge') {
+      if (method !== 'GET') return sendError(res, 405, 'Method GET is required.', 'method-not-allowed')
+      const challenge = String(url.searchParams.get('challenge') || '')
+      const proof = challengeProof(challenge)
+      if (!proof) return sendError(res, 400, 'A valid challenge is required.', 'invalid-challenge')
+      return sendJson(res, 200, { ok: true, service: SERVICE, version, startedAt, instanceId, challenge, proof })
+    }
+
+    // --- Remote MCP (streamable HTTP, JSON responses) for cloud and remote agents ---
+    if (path === '/mcp' || path === '/relay/mcp') return handleMcp(req, res, method, url)
+
+    // --- Static owner room (public files; the API inside needs the owner token) ---
+    if (!path.startsWith('/api/')) {
+      if (method === 'GET' || method === 'HEAD') {
+        if (serveStatic(req, res, method, path)) return
+        return sendText(res, 404, 'Not found.')
+      }
+      return sendError(res, 405, `Method ${method} is not allowed.`, 'method-not-allowed')
+    }
+
+    // --- API auth ---
+    const token = readBearer(req)
+    let boundAgent = null
+    if (token && !tokenMatches(ownerToken, token) && !tokenMatches(agentKey, token)) {
+      for (const [name, key] of agentKeys) {
+        if (tokenMatches(key, token)) {
+          boundAgent = name
+          break
+        }
+      }
+    }
+    const role =
+      tokenMatches(ownerToken, token)
+        ? 'owner'
+        : tokenMatches(agentKey, token) || boundAgent
+          ? 'agent'
+          : null
+    // A key bound to one agent can only speak as that agent.
+    const asAgent = (value) => {
+      const given = typeof value === 'string' ? value.trim().toLowerCase() : ''
+      if (!boundAgent) return value
+      if (given && given !== boundAgent) {
+        throw new RumeError(`This key belongs to agent "${boundAgent}".`, 403, 'agent-key-mismatch')
+      }
+      return boundAgent
+    }
+    const requireOwner = () => {
+      if (!role) throw new RumeError('Unauthorized. Send Authorization: Bearer <token>.', 401, 'unauthorized')
+      if (role !== 'owner') throw new RumeError('Owner access is required for this endpoint.', 403, 'owner-required')
+    }
+    const requireAgent = () => {
+      if (!role) throw new RumeError('Unauthorized. Send Authorization: Bearer <token>.', 401, 'unauthorized')
+      if (role !== 'agent') throw new RumeError('Agent access is required for this endpoint.', 403, 'agent-required')
+    }
+    const requireAny = () => {
+      if (!role) throw new RumeError('Unauthorized. Send Authorization: Bearer <token>.', 401, 'unauthorized')
+    }
+    const methodNotAllowed = (allowed) => {
+      throw new RumeError(`Method ${method} is not allowed here. Use ${allowed}.`, 405, 'method-not-allowed')
+    }
+
+    switch (path) {
+      case '/api/connector': {
+        requireOwner()
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const body = await readJsonBody(req)
+        const {action, endpoint, token, identity, agent, projectKey} = body
+        if (JSON.stringify(body).length > 8192) throw new RumeError('Connector request is too large.', 413, 'body-too-large')
+        if (!['check','info'].includes(action)) throw new RumeError('Unknown connector action.', 400, 'invalid-action')
+        const configuredSynthetic = options.fleetConnector?.syntheticOrigin
+        let syntheticOrigin = ''
+        if (configuredSynthetic) {
+          // Test-only origin is fixed server-side; browser cannot supply it.
+          const local = new URL(configuredSynthetic)
+          if (local.protocol !== 'http:' || !['127.0.0.1','localhost','[::1]'].includes(local.hostname) || !/^\/mcp\/?$/.test(local.pathname))
+            throw new RumeError('Synthetic MCP fixture must be loopback /mcp.', 500, 'invalid-fixture')
+          if (env.RUME_REQUIRE_FIXTURE !== '1' || !isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) throw new RumeError('Synthetic connector requires the local QA fixture.', 403, 'fixture-only')
+          syntheticOrigin = local.href
+        }
+        const service = syntheticOrigin ? 'synthetic' : 'agent-mail'
+        if (action === 'check' && service === 'agent-mail' && (options.fleetConnector?.fetchImpl || options.fleetConnector?.syntheticOrigin)) throw new RumeError('The QA fetch override is only for the synthetic connector.', 403, 'fixture-only')
+        if (action === 'info') {
+          return sendJson(res, 200, {service, endpoint: syntheticOrigin || AGENT_MAIL_ENDPOINT, projectKey: AGENT_MAIL_PROJECT, requiresAuthorization: true, messageBodiesRead: false, readOnly: true})
+        }
+        if (typeof token !== 'string' || !token || token.length > 2048) throw new RumeError('Enter authorization for the selected service.', 401, 'auth-required')
+        if (typeof endpoint !== 'string' || endpoint !== (syntheticOrigin || AGENT_MAIL_ENDPOINT)) throw new RumeError('Select the approved service endpoint.', 403, 'endpoint-not-allowed')
+        if (typeof identity !== 'string' || !identity || identity !== agent) throw new RumeError('Select the exact Agent Mail identity you are authorized to read.', 403, 'identity-mismatch')
+        try {
+          const controller = new AbortController()
+          connectorControllers.add(controller)
+          const timeoutMs = options.fleetConnector?.timeoutMs
+          const timeout = setTimeout(() => controller.abort(), typeof timeoutMs === 'number' ? Math.min(30000, Math.max(100, timeoutMs)) : 10000)
+          res.on('close', () => {
+            if (!res.writableEnded) controller.abort()
+            connectorControllers.delete(controller)
+          })
+          try {
+            let connector
+            try {
+              connector = await createFleetConnector({
+                endpoint,
+                token,
+                identity,
+                agent,
+                syntheticOrigin,
+                fetchImpl: options.fleetConnector?.fetchImpl || fetch,
+                timeoutMs: options.fleetConnector?.timeoutMs,
+                signal: controller.signal,
+              })
+            } finally {
+              clearTimeout(timeout)
+            }
+            const result = await connector.checkInbox(projectKey || AGENT_MAIL_PROJECT)
+            logger(`Connector check ${result.ok ? 'ok' : 'failed'} for ${identity.replace(/[^A-Za-z0-9_-]/g,'')}`)
+            // The response deliberately contains counts only, never message content or credentials.
+            return sendJson(res, 200, result)
+          } finally {
+            clearTimeout(timeout)
+            connectorControllers.delete(controller)
+          }
+        } catch (error) {
+          if (error instanceof FleetConnectorError) throw new RumeError(error.message, error.status, error.code)
+          throw new RumeError('Connector check failed.', 502, 'connector-failed')
+        }
+      }
+      case '/api/practice': {
+        requireOwner()
+        if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {
+          throw new RumeError('Practice is local only.', 403, 'local-required')
+        }
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const {action, id, text} = await readJsonBody(req)
+        const room = store.data.practice
+        const messages = room?.messages ?? []
+        // One synchronous commit covers pickup and reply. Never route to the agent queue.
+        if (action === 'connect') {
+          saveInbox(store, messages, true)
+          practiceConnected = true
+        } else if (action === 'disconnect') {
+          practiceConnected = false
+        } else if (action === 'send') {
+          if (!room) throw new RumeError('Connect the practice helper first.', 409, 'not-started')
+          if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id) || typeof text !== 'string' || !text.trim() || text.length > 500)
+            throw new RumeError('Enter up to 500 characters.', 400, 'invalid-message')
+          const prior = messages.find(m => m.id === id)
+          if (prior && prior.text !== text) throw new RumeError('Message ID already used.', 409, 'conflict')
+          if (!prior) {
+            if (messages.length >= 500) throw new RumeError('Practice history is full.', 409, 'full')
+            saveInbox(store, [...messages, {id, text, reply:null}], practiceConnected)
+          }
+        } else if (action !== 'state') throw new RumeError('Unknown practice action.', 400, 'invalid-action')
+        return sendJson(res, 200, {connected: practiceConnected, receipts: store.data.practice?.receipts ?? [], started: !!store.data.practice, messages: store.data.practice?.messages ?? []})
+      }
+      case '/api/tasks': {
+        requireAny()
+        if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {
+          throw new RumeError('Use the loopback task service.', 403, 'local-required')
+        }
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const body = await readJsonBody(req)
+        try {
+          return sendJson(res, 200, taskRequest(
+            store,
+            agentKeys,
+            options.taskScopes || {},
+            role,
+            boundAgent,
+            body,
+            {
+              isTaskWakeable: (name, capabilityScope) => !!waker?.isTaskWakeable(name) ||
+                (harnessEnabled && (capabilityScope
+                  ? harness.isTaskWakeableFor(name, capabilityScope)
+                  : harness.isTaskWakeable(name))),
+            },
+          ))
+        } catch (error) {
+          if (error.status && error.code) throw new RumeError(error.message, error.status, error.code)
+          throw error
+        }
+      }
+      case '/api/harness': {
+        requireAny()
+        if (!isLoopbackAddress(bindHost) || !isLoopbackAddress(req.socket.remoteAddress)) {
+          throw new RumeError('Use the loopback harness service.', 403, 'local-required')
+        }
+        if (method !== 'POST') return methodNotAllowed('POST')
+        const body = await readJsonBody(req)
+        const actor = role === 'owner' ? 'owner' : boundAgent
+        const action = String(body.action || '')
+        const ownerActions = new Set(['register', 'list', 'rotate', 'revoke', 'pause', 'resume', 'capabilities'])
+        const agentActions = new Set(['challenge', 'connect', 'heartbeat', 'poll', 'ack', 'start', 'complete', 'fail'])
+        try {
+          if (ownerActions.has(action)) {
+            if (role !== 'owner') throw new RumeError('Owner access is required.', 403, 'owner-required')
+            if (action === 'register') return sendJson(res, 200, harness.register(body))
+            if (action === 'list') return sendJson(res, 200, harness.listConnectors())
+            if (action === 'rotate') return sendJson(res, 200, harness.rotate(body))
+            if (action === 'revoke') return sendJson(res, 200, harness.revoke(body))
+            if (action === 'pause') return sendJson(res, 200, harness.setPaused({ connectorId: body.connectorId, paused: true }))
+            if (action === 'resume') return sendJson(res, 200, harness.setPaused({ connectorId: body.connectorId, paused: false }))
+            if (action === 'capabilities') return sendJson(res, 200, harness.setCapabilities(body))
+          }
+          if (agentActions.has(action)) {
+            if (role !== 'agent' || !actor) throw new RumeError('A per-agent key is required.', 403, 'bound-key-required')
+            if (action === 'challenge') return sendJson(res, 200, harness.issueChallenge({ ...body, actor }))
+            if (action === 'connect') return sendJson(res, 200, harness.connect({ ...body, actor }))
+            if (action === 'heartbeat') return sendJson(res, 200, harness.heartbeat({ ...body, actor }))
+            if (action === 'poll') return sendJson(res, 200, await harness.poll({ ...body, actor }))
+            if (action === 'ack') return sendJson(res, 200, await harness.ack({ ...body, actor }))
+            if (action === 'start') return sendJson(res, 200, await harness.start({ ...body, actor }))
+            if (action === 'complete') return sendJson(res, 200, await harness.reportResult({ ...body, actor }))
+            if (action === 'fail') return sendJson(res, 200, await harness.reportFailure({ ...body, actor }))
+          }
+          throw new RumeError('Unknown harness action.', 400, 'invalid-harness-action')
+        } catch (error) {
+          if (error.status && error.code) throw new RumeError(error.message, error.status, error.code)
+          throw error
+        }
+      }
+      case '/api/state': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireOwner()
+        store.reconcileTasks()
+        return sendJson(res, 200, store.state({ version, startedAt, harness: harnessEnabled ? harness.publicState() : null }))
+      }
+      case '/api/events': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireOwner()
+        handleEvents(req, res)
+        return
+      }
+      case '/api/status': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireAny()
+        return sendJson(res, 200, {
+          ...store.status({ version, startedAt }),
+          service: SERVICE,
+          version,
+          instanceId,
+          ...(role === 'owner' ? { pid: process.pid } : {}),
+        })
+      }
+      case '/api/agents/register': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const agent = store.registerAgent({ ...body, name: asAgent(body.name) })
+        return sendJson(res, 200, { agent })
+      }
+      case '/api/agents/heartbeat': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const result = store.heartbeat(asAgent(body.name))
+        return sendJson(res, 200, result)
+      }
+      case '/api/agents/presence': {
+        // Live-session presence: hooks and MCP bridges announce that a live
+        // session is reading the inbox. No model call is made.
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const name = asAgent(body.name)
+        const agent = store.markLive(name)
+        store.heartbeat(name)
+        return sendJson(res, 200, { agent, live: true })
+      }
+      case '/api/agents/identity': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const agent = store.updateIdentity({ ...body, name: asAgent(body.name) })
+        return sendJson(res, 200, { agent })
+      }
+      case '/api/agents/edit': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        const agent = store.editAgent(body)
+        return sendJson(res, 200, { agent })
+      }
+      case '/api/agents/mode': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        if (typeof body.name !== 'string' || !body.name.trim()) {
+          throw new RumeError('Agent name is required.', 400, 'agent-required')
+        }
+        const name = body.name.trim().toLowerCase()
+        const mode = body.mode === undefined ? undefined : String(body.mode || '').trim().toLowerCase()
+        if (mode !== undefined && !WAKE_MODES.includes(mode)) {
+          throw new RumeError(`Wake mode must be one of: ${WAKE_MODES.join(', ')}.`, 400, 'invalid-wake-mode')
+        }
+        if (mode === 'full-agent') {
+          const config = wakeConfigSnapshot()
+          const entry = config.agents?.[name]
+          if (!entry || (!entry.command && !entry.webhook)) {
+            throw new RumeError(
+              `@${name} has no command or webhook in wake.json. Add one there before choosing full-agent.`,
+              400,
+              'wake-target-required',
+            )
+          }
+        }
+        const agent = store.editAgent({ name, ...(mode !== undefined ? { wakeMode: mode } : {}), ...(body.backend !== undefined ? { backend: body.backend } : {}) })
+        // Persist the selection beside the command/webhook so it is obvious
+        // which rung a command entry will use after a restart.
+        if (home && (mode !== undefined || body.backend !== undefined)) {
+          const raw = loadWakeConfig(wakePath)
+          if (raw.error) throw new RumeError(raw.error, 400, 'invalid-wake-json')
+          const next = {
+            ...normalizeWakeConfig(raw),
+            agents: {
+              ...(raw.agents || {}),
+              [name]: {
+                ...((raw.agents || {})[name] || {}),
+                ...(mode !== undefined ? { mode } : {}),
+                ...(body.backend !== undefined ? { backend: String(body.backend || '') } : {}),
+              },
+            },
+          }
+          saveWakeConfig(wakePath, next)
+        }
+        waker?.sweep()
+        return sendJson(res, 200, { agent, mode: store.resolveWakeMode(name) })
+      }
+      case '/api/agents/facts': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const name = asAgent(body.name)
+        const agent = store.setFacts(name, Array.isArray(body.facts) ? body.facts : [])
+        return sendJson(res, 200, { agent })
+      }
+      case '/api/agents/facts/add': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const agent = store.addFact(asAgent(body.name), body.fact || {})
+        return sendJson(res, 200, { agent })
+      }
+      case '/api/agents/facts/remove': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAgent()
+        const body = await readJsonBody(req)
+        const agent = store.removeFact(asAgent(body.name), String(body.id || ''))
+        return sendJson(res, 200, { agent })
+      }
+      case '/api/agents/reroute': {
+        // Archive an agent and hand its queued questions to another one.
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        if (typeof body.from !== 'string' || typeof body.to !== 'string') {
+          throw new RumeError('Send from and to agent names.', 400, 'invalid-reroute')
+        }
+        const also = Array.isArray(body.also) ? body.also.filter((n) => typeof n === 'string') : []
+        const result = store.rerouteAgent(body.from, body.to, { archive: body.archive !== false, also })
+        let wakeRemoved = false
+        if (body.removeWake !== false && !(options.wake && typeof options.wake === 'object')) {
+          wakeRemoved = removeWakeEntry(options.wakeFile || wakeFile(home), result.from)
+        }
+        return sendJson(res, 200, { ...result, wakeRemoved })
+      }
+      case '/api/delivery/settings': {
+        // Owner-only delivery controls: default mode, batching and backends.
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        const raw = loadWakeConfig(wakePath)
+        if (raw.error) throw new RumeError(raw.error, 400, 'invalid-wake-json')
+        const current = normalizeWakeConfig(raw)
+        const next = { ...current, agents: { ...(current.agents || {}) }, backends: { ...(current.backends || {}) } }
+        if (body.defaultMode !== undefined) {
+          const mode = String(body.defaultMode || '').trim().toLowerCase()
+          if (!WAKE_MODES.includes(mode)) throw new RumeError(`Unknown wake mode: ${mode}`, 400, 'invalid-wake-mode')
+          if (mode === 'full-agent') {
+            throw new RumeError('Full-agent is opt-in per agent. Choose it on the agent row after adding a wake command or webhook.', 400, 'full-agent-per-agent')
+          }
+          next.defaultMode = mode
+        }
+        for (const key of ['graceSeconds', 'timeoutSeconds', 'maxWakesPerWindow', 'windowMinutes', 'maxAttemptsPerMessage', 'batchSeconds', 'sweepSeconds']) {
+          if (body[key] === undefined) continue
+          const value = Number(body[key])
+          if (!Number.isFinite(value) || value < 0) throw new RumeError(`${key} must be a non-negative number.`, 400, 'invalid-delivery-setting')
+          next[key] = value
+        }
+        if (body.defaultBackend !== undefined) next.defaultBackend = String(body.defaultBackend || '')
+        if (body.backend && typeof body.backend === 'object') {
+          const id = String(body.backend.id || '').trim()
+          if (!id) throw new RumeError('Backend id is required.', 400, 'backend-id-required')
+          const previous = next.backends[id] || {}
+          const merged = { ...previous }
+          for (const key of ['kind', 'model', 'url', 'command', 'keyEnv', 'system']) {
+            if (body.backend[key] !== undefined) merged[key] = body.backend[key]
+          }
+          if (body.backend.args !== undefined) {
+            if (!Array.isArray(body.backend.args)) throw new RumeError('Backend args must be an array.', 400, 'invalid-backend-args')
+            merged.args = body.backend.args.map((part) => String(part))
+          }
+          if (body.backend.maxTokens !== undefined) merged.maxTokens = Math.max(1, Math.min(4000, Number(body.backend.maxTokens) || 400))
+          next.backends[id] = merged
+        }
+        if (body.removeBackend) {
+          const id = String(body.removeBackend)
+          if (['opencode', 'local'].includes(id)) throw new RumeError('Built-in backends cannot be removed.', 400, 'builtin-backend')
+          delete next.backends[id]
+        }
+        saveWakeConfig(wakePath, next)
+        waker?.rescheduleSweep?.()
+        waker?.sweep()
+        return sendJson(res, 200, { delivery: { config: sanitizeWakeConfig(wakeConfigSnapshot()) } })
+      }
+      case '/api/agents': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireAny()
+        return sendJson(res, 200, { agents: store.listAgents({ agentView: role === 'agent' }) })
+      }
+      case '/api/channels': {
+        if (method === 'GET') {
+          requireAny()
+          return sendJson(res, 200, { channels: store.getChannels() })
+        }
+        if (method === 'POST') {
+          requireOwner()
+          const body = await readJsonBody(req)
+          const channel = store.createChannel(body)
+          return sendJson(res, 200, { channel })
+        }
+        return methodNotAllowed('GET or POST')
+      }
+      case '/api/messages': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAny()
+        const body = await readJsonBody(req)
+        const payload =
+          role === 'owner'
+            ? { text: body.text, channel: body.channel, replyTo: body.replyTo, to: body.to, authorRole: 'owner' }
+            : {
+                text: body.text,
+                channel: body.channel,
+                replyTo: body.replyTo,
+                to: body.to,
+                inferredTo: body.inferredTo,
+                authorRole: 'agent',
+                from: asAgent(body.from),
+              }
+        const result = store.sendMessage(payload)
+        return sendJson(res, 200, result)
+      }
+      case '/api/inbox': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireAgent()
+        const waitSeconds = Math.max(0, Number(url.searchParams.get('wait')) || 0)
+        const isLongPoll = waitSeconds > 0
+        // Per-agent cap: normalize the name the same way the store does, and
+        // only count requests that actually wait. Short inbox reads must not
+        // consume long-poll slots.
+        const requestedAgent = asAgent(url.searchParams.get('agent') || '') || ''
+        const agentName = String(requestedAgent).trim().toLowerCase()
+        const perAgent = longPollsByAgent.get(agentName) || 0
+        if (isLongPoll && (activeLongPolls >= maxLongPolls || perAgent >= maxLongPollsPerAgent)) {
+          return sendError(res, 429, 'Too many waiting inbox requests. Retry shortly.', 'inbox-limit')
+        }
+        if (isLongPoll) {
+          activeLongPolls += 1
+          longPollsByAgent.set(agentName, perAgent + 1)
+        }
+        const controller = new AbortController()
+        const onClose = () => {
+          if (!res.writableEnded) controller.abort()
+        }
+        res.on('close', onClose)
+        try {
+          const result = await store.fetchInbox({
+            agent: agentName,
+            wait: waitSeconds,
+            limit: url.searchParams.get('limit') || 20,
+            signal: controller.signal,
+          })
+          if (res.destroyed || res.writableEnded) return
+          sendJson(res, 200, result)
+        } finally {
+          if (isLongPoll) {
+            activeLongPolls = Math.max(0, activeLongPolls - 1)
+            const remaining = Math.max(0, (longPollsByAgent.get(agentName) || 1) - 1)
+            if (remaining) longPollsByAgent.set(agentName, remaining)
+            else longPollsByAgent.delete(agentName)
+          }
+          res.off('close', onClose)
+        }
+        return
+      }
+      case '/api/messages/status': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireAny()
+        return sendJson(res, 200, store.messageStatus(url.searchParams.get('id') || ''))
+      }
+      case '/api/threads/resolve': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireAny()
+        const body = await readJsonBody(req)
+        let by = 'owner'
+        if (role === 'agent') {
+          by = body.from !== undefined ? asAgent(body.from) : ''
+        }
+        return sendJson(res, 200, store.resolveThread(body.messageId, by || (role === 'agent' ? 'agent' : 'owner')))
+      }
+      case '/api/control': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        const result = {}
+        if (body.paused !== undefined) Object.assign(result, store.setPaused(body.paused))
+        if (body.defaultAgent !== undefined) Object.assign(result, store.setDefaultAgent(body.defaultAgent))
+        if (body.paused === undefined && body.defaultAgent === undefined) {
+          throw new RumeError('Send paused (true/false) or defaultAgent (name or null).', 400, 'invalid-control')
+        }
+        return sendJson(res, 200, result)
+      }
+      case '/api/update': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireOwner()
+        return sendJson(res, 200, await updatePayload())
+      }
+      case '/api/update/check': {
+        // "Check now": always asks GitHub, even when the daily check is off.
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        return sendJson(res, 200, await updatePayload({ force: true }))
+      }
+      case '/api/update/settings': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        if (typeof body.dailyCheck !== 'boolean') throw new RumeError('Send dailyCheck: true or false.', 400, 'invalid-update-settings')
+        updateCheck = body.dailyCheck
+        if (home) {
+          const config = loadConfig(home)
+          if (config) saveConfig({ ...config, updateCheck: body.dailyCheck }, home)
+        }
+        return sendJson(res, 200, await updatePayload({ cacheOnly: true }))
+      }
+      case '/api/update/run': {
+        // Runs the same flow as "habiff-rume update" in its own process: it
+        // backs up, installs, restarts on this port, runs doctor and rolls back
+        // on failure. Progress lands in update-job.json for the panel.
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const rumeHomeDir = home || dirname(dataFile)
+        const job = readUpdateJob(rumeHomeDir)
+        if (job && job.state === 'running') throw new RumeError('An update is already running.', 409, 'update-running')
+        const writer = jobWriter(join(rumeHomeDir, JOB_FILE))
+        writer.start({ from: version, pid: null })
+        writer.step('Starting the updater')
+        const args = [BIN_PATH, 'update', '--json', '--job-file', join(rumeHomeDir, JOB_FILE)]
+        try {
+          const child = (options.updateSpawn || spawn)(process.execPath, args, {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            env: childProcessEnv(env, { HABIFF_RUME_HOME: rumeHomeDir }),
+          })
+          child.on?.('error', (error) => writer.finish({ ok: false, reason: `Could not start the updater: ${error.message}` }))
+          child.unref?.()
+        } catch (error) {
+          writer.finish({ ok: false, reason: `Could not start the updater: ${error.message}` })
+          throw new RumeError('Rume could not start the updater.', 500, 'update-spawn-failed')
+        }
+        return sendJson(res, 202, { started: true, job: readUpdateJob(rumeHomeDir) })
+      }
+      case '/api/settings': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireOwner()
+        return sendJson(res, 200, settingsPayload())
+      }
+      case '/api/agents/connect': {
+        if (method !== 'POST') return methodNotAllowed('POST')
+        requireOwner()
+        const body = await readJsonBody(req)
+        if (body.id !== undefined && typeof body.id !== 'string') {
+          throw new RumeError('Client id must be a string.', 400, 'invalid-client')
+        }
+        const requested = typeof body.id === 'string' ? body.id.trim() : ''
+        const before = detectAgents({ home: userHome })
+        let targets
+        if (body.id !== undefined) {
+          const target = before.find((agent) => agent.id === requested)
+          if (!target) throw new RumeError(`Unknown agent app: ${requested || '(empty)'}.`, 404, 'client-not-found')
+          if (!target.detected) {
+            throw new RumeError(`Rume did not find ${target.label} on this computer. Install it first, then scan again.`, 400, 'client-not-detected')
+          }
+          targets = [target]
+        } else {
+          targets = before.filter((agent) => agent.detected && !agent.connected)
+        }
+        const connected = []
+        const already = []
+        const failed = []
+        for (const target of targets) {
+          if (target.connected) {
+            already.push(target.id)
+            continue
+          }
+          let ok = false
+          try {
+            ok = connectAgent(target)
+          } catch {
+            ok = false
+          }
+          if (ok) connected.push(target.id)
+          else failed.push({ id: target.id, label: target.label })
+        }
+        return sendJson(res, 200, { ok: true, connected, already, failed, clients: publicClients() })
+      }
+      case '/api/search': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireAny()
+        return sendJson(
+          res,
+          200,
+          store.search({
+            q: url.searchParams.get('q') || '',
+            channel: url.searchParams.get('channel') || '',
+            limit: url.searchParams.get('limit') || 20,
+          }),
+        )
+      }
+      case '/api/export': {
+        if (method !== 'GET') return methodNotAllowed('GET')
+        requireOwner()
+        const format = (url.searchParams.get('format') || 'md').toLowerCase()
+        const channel = url.searchParams.get('channel') || ''
+        const result = store.exportData({ format, channel })
+        res.writeHead(200, {
+          ...securityHeaders(),
+          'Content-Type': result.contentType,
+          'Content-Disposition': `attachment; filename="${result.filename}"`,
+          'Content-Length': Buffer.byteLength(result.text),
+          'Cache-Control': 'no-store',
+        })
+        res.end(result.text)
+        return
+      }
+      default:
+        return sendError(res, 404, `No route for ${method} ${path}.`, 'not-found')
+    }
+  }
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off('listening', onListening)
+      reject(error)
+    }
+    const onListening = () => {
+      server.off('error', onError)
+      resolve()
+    }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen(port, bindHost)
+  })
+
+  waker?.sweep()
+
+  const address = server.address()
+  const actualPort = typeof address === 'object' && address ? address.port : port
+  const url = `http://${normalizeHost(bindHost)}:${actualPort}`
+
+  let closing = null
+  function close() {
+    if (closing) return closing
+    closing = new Promise((resolve) => {
+      waker?.close()
+      harness.close()
+      clearInterval(deadlines)
+      clearInterval(sessionSweep)
+      for (const session of mcpSessions.values()) session.bridge.close()
+      mcpSessions.clear()
+      for (const controller of connectorControllers) controller.abort()
+      connectorControllers.clear()
+      store.wakeAllWaiters()
+      for (const client of [...sseClients]) {
+        cleanupSse(client)
+        try {
+          client.res.end()
+        } catch {
+          // Already closed.
+        }
+      }
+      let finished = false
+      const finish = () => {
+        if (finished) return
+        finished = true
+        clearTimeout(forceTimer)
+        resolve()
+      }
+      server.close(finish)
+      server.closeIdleConnections?.()
+      const forceTimer = setTimeout(() => {
+        server.closeAllConnections?.()
+        finish()
+      }, 250)
+      forceTimer.unref?.()
+    })
+    return closing
+  }
+
+  return { server, store, waker, harness, host: bindHost, port: actualPort, url, version, startedAt, instanceId, close }
+}
+
+export { CSP }

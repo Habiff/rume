@@ -1,0 +1,3 @@
+#!/bin/sh
+# Launch the Rume Linux WebKitGTK host with the platform Python runtime.
+exec "${HABIFF_RUME_PYTHON:-python3}" "$(dirname "$0")/linux-webkitgtk-host.py"

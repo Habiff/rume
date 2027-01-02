@@ -13,7 +13,7 @@ export function redactQaText(value, secrets = []) {
   return text.slice(-16000)
 }
 
-export function qaCommand(file, args, { env = process.env, cwd, timeout = 120000, secrets = [] } = {}) {
+export function qaCommand(file, args, { env = process.env, cwd, timeout = 120000, secrets = [], allowExit1 = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(file, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
@@ -28,7 +28,9 @@ export function qaCommand(file, args, { env = process.env, cwd, timeout = 120000
       clearTimeout(timer)
       const safe = { ...result, stdout: redactQaText(stdout, secrets), stderr: redactQaText(stderr, secrets) }
       console.log(JSON.stringify({ qaCommand: args[0] || file, exitCode: safe.code, signal: safe.signal || null, stdout: safe.stdout, stderr: safe.stderr }))
-      if (result.code !== 0) reject(new Error(`QA command failed (exit ${safe.code ?? safe.signal}): ${safe.stdout}\n${safe.stderr}`))
+      if (result.code !== 0 && !(allowExit1 && result.code === 1 && !result.signal)) {
+        reject(new Error(`QA command failed (exit ${safe.code ?? safe.signal}): ${safe.stdout}\n${safe.stderr}`))
+      }
       else resolve(safe)
     }
     child.once('error', error => finish({ code: null, signal: error.message }))

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
+import { canonicalizePreviewPointer } from '../../../scripts/packaging/windows/preview-pointer.mjs'
 
 const legacy = await import('../../../scripts/packaging/windows/test-fixtures/previous-0.4.0/app/src/update.mjs')
 
@@ -56,6 +57,19 @@ test('genuine 0.4.0 updater rolls back through the repaired bridge when the QA t
   const result = await legacy.runUpdate(f.args)
   assert.equal(result.rolledBack, true)
   assert.equal(result.reason, 'doctor reported a failure')
+  assert.equal(readFileSync(join(f.root, 'current.txt'), 'utf8'), f.old)
+  assert.deepEqual(f.starts, [join(f.next, 'app', 'bin', 'habiff-rume.mjs'), join(f.old, 'app', 'bin', 'habiff-rume.mjs')])
+})
+
+test('canonicalizing the short-alias pointer lets the genuine old updater reach and complete rollback', async () => {
+  const f = fixture(undefined, 'Rume-Preview-Setup.exe')
+  const shortDir = join(f.root, 'SHORT~1', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+  writeFileSync(join(f.root, 'current.txt'), shortDir)
+  const mismatched = { ...f.args, binPath: join(f.old, 'app', 'bin', 'habiff-rume.mjs') }
+  await assert.rejects(legacy.runUpdate(mismatched), /Inactive preview cannot update/)
+  assert.equal(canonicalizePreviewPointer(join(f.root, 'current.txt'), { realpath: value => value === shortDir ? f.old : value }), f.old)
+  const result = await legacy.runUpdate(f.args)
+  assert.equal(result.rolledBack, true)
   assert.equal(readFileSync(join(f.root, 'current.txt'), 'utf8'), f.old)
   assert.deepEqual(f.starts, [join(f.next, 'app', 'bin', 'habiff-rume.mjs'), join(f.old, 'app', 'bin', 'habiff-rume.mjs')])
 })

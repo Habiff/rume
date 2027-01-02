@@ -1,7 +1,7 @@
 // Actual installed CLI update, health reconnect and rollback on runner5.
 import {execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
-import {mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs'
+import {mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync,realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {qaCommand} from './qa-command.mjs'
@@ -9,8 +9,9 @@ import {pathToFileURL} from 'node:url'
 import assert from 'node:assert/strict'
 import {DIST,ROOT} from '../common.mjs'
 import {startQaLoopback} from './qa-loopback.mjs'
+import {canonicalizePreviewPointer} from './preview-pointer.mjs'
 
-const work=mkdtempSync(join(tmpdir(),'RumeQA-'))
+const work=realpathSync.native(mkdtempSync(join(tmpdir(),'RumeQA-')))
 writeFileSync(join(work,'.rume-qa'),'synthetic')
 mkdirSync(join(work,'qa-evidence'),{recursive:true})
 const fixture=await startQaLoopback(work)
@@ -35,8 +36,8 @@ const runtime=()=>join(active(),'runtime','node.exe')
 const bin=()=>join(active(),'app','bin','habiff-rume.mjs')
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
 let evidenceIndex=0
-const run=async(file,args)=>{
- try { return await qaCommand(file,args,{cwd:work,env,secrets:existsSync(join(home,'config.json'))?[cfg().ownerToken,cfg().agentKey]:[]}) }
+const run=async(file,args,options={})=>{
+ try { return await qaCommand(file,args,{cwd:work,env,secrets:existsSync(join(home,'config.json'))?[cfg().ownerToken,cfg().agentKey]:[],...options}) }
  catch(error) {
   const index=evidenceIndex++
   writeFileSync(join(work,'qa-evidence',`command-${index}.txt`),error.message)
@@ -71,7 +72,8 @@ const stop=async()=>{
 }
 try{
  execFileSync(join(DIST,'previous-setup','PreviousFixture.exe'),['--test-install'],{cwd:work,env,timeout:120000})
- assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.0')
+ const originalCanonical=canonicalizePreviewPointer(join(root,'current.txt'))
+ assert.equal(JSON.parse(readFileSync(join(originalCanonical,'app','package.json'))).version,'0.4.0')
  const {ensureConfig}=await load('config')
  ensureConfig({home,host:'127.0.0.1',env})
  await start()
@@ -84,15 +86,19 @@ try{
  const rollbackInstaller=join(DIST,'rollback-setup','Rume-Preview-Setup.exe')
  // The genuine 0.4.0 updater must roll back through the repaired installer
  // before the same genuine 0.4.0 app upgrades to the 0.4.1 bridge.
- const legacyRollback=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256])).stdout)
- assert.equal(legacyRollback.rolledBack,true)
+ canonicalizePreviewPointer(join(root,'current.txt'))
+ const legacyRollback=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256],{allowExit1:true})).stdout)
+ assert.deepEqual({ok:legacyRollback.ok,updated:legacyRollback.updated,rolledBack:legacyRollback.rolledBack,reason:legacyRollback.reason},{ok:false,updated:false,rolledBack:true,reason:'doctor reported a failure'})
+ canonicalizePreviewPointer(join(root,'current.txt'))
  assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.0')
  await waitReady()
  assert.equal((await client.health()).version,'0.4.0')
  assert.equal((await client.search({query:'update keeps data'})).results[0].id,saved.messageId)
  console.log('PASS genuine 0.4.0 updater rolls back through repaired bridge')
  const installer=join(DIST,'private-preview','Rume-Preview-Setup.exe')
+ canonicalizePreviewPointer(join(root,'current.txt'))
  const result=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',installer,'--checksum',expectedCurrent.sha256])).stdout)
+ assert.deepEqual({ok:result.ok,updated:result.updated,rolledBack:result.rolledBack!==true}, {ok:true,updated:true,rolledBack:false})
  assert.equal(result.updated,true)
  assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.1')
  await waitReady()
@@ -102,8 +108,9 @@ try{
  console.log('PASS actual 0.4.0 to 0.4.1 update, health reconnect, same data and keys')
  await stop()
  // The repaired 0.4.1 updater must roll back from the QA-only target.
- const rolled=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256])).stdout)
- assert.equal(rolled.rolledBack,true)
+ canonicalizePreviewPointer(join(root,'current.txt'))
+ const rolled=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256],{allowExit1:true})).stdout)
+ assert.deepEqual({ok:rolled.ok,updated:rolled.updated,rolledBack:rolled.rolledBack,reason:rolled.reason},{ok:false,updated:false,rolledBack:true,reason:'doctor reported a failure'})
  assert.equal(rolled.targetVersion,'0.4.2-rollback.1')
  assert.equal(JSON.parse(readFileSync(join(active(),'app','package.json'))).version,'0.4.1')
  await waitReady()

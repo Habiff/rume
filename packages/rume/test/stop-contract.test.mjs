@@ -36,6 +36,9 @@ test('QA child evidence includes redacted stdout, stderr and exit code', async (
   assert.equal(success.code, 0)
   assert.equal(success.stdout.trim(), 'ok')
   assert.equal(success.stderr.trim(), 'ready')
+  const allowed = await qaCommand(process.execPath, ['-e', "console.log('{\"rolledBack\":true}'); process.exitCode=1"], { allowExit1: true })
+  assert.equal(allowed.code, 1)
+  assert.match(allowed.stdout, /rolledBack/)
   await assert.rejects(qaCommand(process.execPath, ['-e', "console.error('failed'); process.exitCode=1"]), error => {
     assert.match(error.message, /exit 1/)
     assert.match(error.message, /failed/)

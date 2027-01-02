@@ -148,6 +148,19 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
   }
   const data = store.data
   validateStored(data)
+  // RumeStore marks in-flight tasks unknown before the harness opens. Bring
+  // the corresponding transport record to the same honest state: polling must
+  // not present it as fresh work, while the original connector can still
+  // reconcile its result. Never overwrite a terminal delivery.
+  let reconciledUnknown = false
+  for (const delivery of data.harnessDeliveries) {
+    if (TERMINAL_DELIVERIES.has(delivery.state)) continue
+    const task = data.tasks.find(item => item.id === delivery.taskId)
+    if (task?.state !== 'unknown' || delivery.state === 'unknown') continue
+    delivery.state = 'unknown'
+    reconciledUnknown = true
+  }
+  if (reconciledUnknown) store.touch()
   const sessions = new Map()
   const waiters = new Map()
   const callbackAcks = new Map()
@@ -609,6 +622,11 @@ export function createHarness({ store, keys, grants = {}, taskRequest, now = () 
         const task = data.tasks.find(item => item.id === event.taskId)
         if (!delivery || !task) continue
         if (TERMINAL_DELIVERIES.has(delivery.state)) continue
+        // A restarted receiver may have performed the work before its outcome
+        // was recorded. Do not present that uncertain execution as fresh work
+        // to poll. The same authenticated connector can still resolve it with
+        // complete/fail for the original attempt, preserving reconciliation.
+        if (delivery.state === 'unknown' || task.state === 'unknown') continue
         if (task.state === 'cancelled' || task.state === 'expired') {
           markDeliveryTerminal(delivery, task.state, nowIso())
           changed = true

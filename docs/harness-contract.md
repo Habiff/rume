@@ -82,6 +82,11 @@ facts.
 - In-flight work may still report its real result through a reporting-only
   session. It is not silently killed or rewritten.
 - Already completed/failed deliveries stay terminal.
+- A receiver restart after `start` but before a result makes the task and its
+  transport delivery `unknown`. Polling must not present that uncertain
+  execution as fresh work. The same authenticated connector may still report
+  `complete` or `fail` for the original attempt, which reconciles the outcome;
+  it must not execute the payload a second time just because it reconnected.
 - Credential expiry stops new sessions. Rotate the secret to issue a new one;
   old sessions are invalidated.
 - Retry of a failed task creates a new immutable attempt. The old native event

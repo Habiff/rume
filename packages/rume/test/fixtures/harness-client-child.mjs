@@ -15,9 +15,33 @@ const client = new HarnessClient({
 
 try {
   const session = await client.connect()
-  if (config.mode === 'reconnect') {
+  if (config.mode === 'start-only') {
+    const events = await client.poll({ wait: 2, limit: 20 })
+    if (events.length !== 1) throw new Error(`expected one delivered event, got ${events.length}`)
+    const event = events[0]
+    if (event.taskId !== config.expectedTaskId) throw new Error('unexpected task delivered')
+    const ack = await client.ack(event)
+    const start = await client.start(event)
+    writeFileSync(receiptPath, JSON.stringify({
+      mode: config.mode,
+      session: { agent: session.agent, connectorId: session.connectorId, capabilities: session.capabilities },
+      event, ack, start,
+    }, null, 2), { mode: 0o600 })
+  } else if (config.mode === 'reconcile-complete') {
+    const events = await client.poll({ wait: 0, limit: 20 })
+    if (events.length !== 0) throw new Error('unknown execution must not be redelivered as fresh work')
+    const result = await client.complete(config.event, { totalCents: 700 }, 'inflight-crash-result')
     const after = await client.poll({ wait: 0, limit: 20 })
+    writeFileSync(receiptPath, JSON.stringify({
+      mode: config.mode,
+      session: { agent: session.agent, connectorId: session.connectorId, capabilities: session.capabilities },
+      result,
+      after,
+    }, null, 2), { mode: 0o600 })
+  } else if (config.mode === 'reconnect') {
+    if (Number.isSafeInteger(config.cursor)) client.cursor = config.cursor
     const heartbeat = await client.heartbeat()
+    const after = await client.poll({ wait: 0, limit: 20 })
     writeFileSync(receiptPath, JSON.stringify({
       mode: config.mode,
       session: { agent: session.agent, connectorId: session.connectorId, capabilities: session.capabilities },

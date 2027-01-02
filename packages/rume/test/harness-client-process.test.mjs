@@ -195,3 +195,92 @@ test('external connector cannot authenticate with another agent key or a wrong s
   assert.equal(stored.harnessEvents.length, 0)
   assert.equal(stored.harnessDeliveries.length, 0)
 })
+
+test('connector crash after start is not silently redelivered as a fresh execution', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'rume-harness-inflight-crash-'))
+  const ownerToken = 'owner-harness-inflight-crash'
+  const options = {
+    home,
+    host: '127.0.0.1',
+    port: 0,
+    ownerToken,
+    agentKey: 'shared-harness-inflight-crash',
+    agentKeys: KEYS,
+    taskScopes: { alpha: ['receipt.sum'], beta: ['receipt.sum'] },
+    wake: false,
+    updateCheck: false,
+  }
+  let server = await startRumeServer(options)
+  t.after(async () => {
+    await server?.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const owner = new RumeClient({ url: server.url, ownerToken })
+  const alpha = new RumeClient({ url: server.url, agentKey: KEYS.alpha })
+  const registered = await owner.harnessOwner('register', {
+    agent: 'beta', capabilities: ['receipt.sum'], ttlMs: 3_600_000,
+  })
+  const created = await alpha.task({
+    action: 'create',
+    id: 'inflight-crash-task',
+    to: 'beta',
+    capabilityScope: ['receipt.sum'],
+    payload: { cents: [700] },
+    correlationId: 'inflight-crash-correlation',
+  })
+  const config = {
+    url: server.url,
+    agentKey: KEYS.beta,
+    connectorId: registered.connector.id,
+    secret: registered.secret,
+    mode: 'start-only',
+    expectedTaskId: created.task.id,
+  }
+  const first = await runChild(config, home, 'inflight-start')
+  assert.equal(first.ack.state, 'acknowledged')
+  assert.equal(first.start.state, 'running')
+  const beforeCrash = JSON.parse(readFileSync(join(home, 'rume-data.json'), 'utf8'))
+  assert.equal(beforeCrash.harnessDeliveries.length, 1)
+  assert.equal(beforeCrash.harnessDeliveries[0].state, 'running')
+  assert.equal(beforeCrash.tasks[0].state, 'running')
+
+  // The process exits before completion. A server restart must not silently
+  // turn the in-flight attempt into a new executable delivery.
+  await server.close()
+  server = await startRumeServer(options)
+  const afterServerRestart = JSON.parse(readFileSync(join(home, 'rume-data.json'), 'utf8'))
+  assert.equal(afterServerRestart.tasks[0].state, 'unknown')
+  assert.equal(afterServerRestart.harnessDeliveries[0].state, 'unknown')
+  assert.equal(afterServerRestart.tasks[0].timeline.at(-1).note, 'server restarted; reconcile with receiver')
+  const reconnect = await runChild({ ...config, url: server.url, mode: 'reconnect', cursor: 0 }, home, 'inflight-reconnect')
+  const afterReconnect = JSON.parse(readFileSync(join(home, 'rume-data.json'), 'utf8'))
+  assert.equal(afterReconnect.tasks[0].state, 'unknown')
+  assert.deepEqual(reconnect.after, [], 'an uncertain in-flight attempt must not be redelivered as a fresh event')
+  assert.equal(afterReconnect.harnessDeliveries.length, 1)
+  assert.equal(afterReconnect.harnessDeliveries[0].state, 'unknown')
+  assert.equal(afterReconnect.harnessDeliveries[0].completedAt, null)
+
+  // The same authenticated connector may reconcile the original uncertain
+  // attempt by reporting its real result. That is not fresh re-execution.
+  const stored = JSON.parse(readFileSync(join(home, 'rume-data.json'), 'utf8'))
+  const delivery = stored.harnessDeliveries[0]
+  // The connector persisted this poll-time event before it crashed. Unlike the
+  // raw stored event, it includes deliveryId and is the valid recovery token.
+  const reconciled = await runChild({
+    ...config,
+    url: server.url,
+    mode: 'reconcile-complete',
+    event: first.event,
+  }, home, 'inflight-reconcile')
+  assert.equal(reconciled.result.state, 'completed')
+  assert.equal(reconciled.result.duplicate, false)
+  assert.deepEqual(reconciled.result.result, { totalCents: 700 })
+  assert.deepEqual(reconciled.after, [])
+  const resolved = JSON.parse(readFileSync(join(home, 'rume-data.json'), 'utf8'))
+  assert.equal(resolved.tasks[0].state, 'completed')
+  assert.deepEqual(resolved.tasks[0].result, { totalCents: 700 })
+  assert.equal(resolved.harnessDeliveries.length, 1)
+  assert.equal(resolved.harnessDeliveries[0].state, 'completed')
+  assert.equal(resolved.harnessDeliveries[0].id, delivery.id)
+  assert.equal(resolved.harnessDeliveries[0].resultIdempotencyKey, 'inflight-crash-result')
+})

@@ -65,7 +65,11 @@ static class Program {
                 if (key.StartsWith("HABIFF_RUME_",StringComparison.OrdinalIgnoreCase) || key.StartsWith("WEBVIEW2_",StringComparison.OrdinalIgnoreCase) || key.Equals("NODE_OPTIONS",StringComparison.OrdinalIgnoreCase)) launch.Environment.Remove(key);
             launch.Environment["HABIFF_RUME_HOME"] = home;
             launch.Environment["HABIFF_RUME_HOST"] = "127.0.0.1";
-            if (qa) launch.Environment["HABIFF_RUME_QA"] = fixture;
+            if (qa) {
+                launch.Environment["RUME_REQUIRE_FIXTURE"] = "1";
+                launch.Environment["HABIFF_RUME_QA"] = fixture;
+                launch.Environment["HABIFF_RUME_PROFILE"] = Path.Combine(fixture,"RumePreview");
+            }
             launch.ArgumentList.Add(Path.Combine(dir,"app","bin","habiff-rume.mjs"));
             launch.ArgumentList.Add("desktop");
             using var child = Process.Start(launch);

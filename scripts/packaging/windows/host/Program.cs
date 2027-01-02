@@ -72,10 +72,11 @@ static class Program {
                     if (cycle==0) await Click("#practice-toggle");
                 }
                 await Click("#practice-close");
+            } else if (phase == "connector") {
                 await Click("#connector-open");
                 await Wait("document.querySelector('#connector-service').innerText.includes('Synthetic test service')");
                 await Type("#connector-identity","rakazo-rume");
-                await Type("#connector-token","synthetic-token");
+                await Type("#connector-token",File.ReadAllText(Path.Combine(qa,"agent-mail-token")).Trim());
                 await Click("#connector-check");
                 await Wait("document.querySelector('#connector-result').innerText.includes('Read-only access verified') && document.querySelector('#connector-token').value === ''");
             } else throw new IOException();

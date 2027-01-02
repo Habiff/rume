@@ -238,6 +238,7 @@ export async function startRumeServer(options = {}) {
   let waker = null
   let practiceConnected = false
   let store = null
+  const connectorControllers = new Set()
   const wakePath = options.wakeFile || wakeFile(home)
   const wakeConfigSnapshot = () => {
     const saved = home ? loadWakeConfig(wakePath) : { agents: {} }
@@ -726,7 +727,7 @@ export async function startRumeServer(options = {}) {
           syntheticOrigin = local.href
         }
         const service = syntheticOrigin ? 'synthetic' : 'agent-mail'
-        if (action === 'check' && service === 'agent-mail' && options.fleetConnector?.fetchImpl) throw new RumeError('The QA fetch override is only for the synthetic connector.', 403, 'fixture-only')
+        if (action === 'check' && service === 'agent-mail' && (options.fleetConnector?.fetchImpl || options.fleetConnector?.syntheticOrigin)) throw new RumeError('The QA fetch override is only for the synthetic connector.', 403, 'fixture-only')
         if (action === 'info') {
           return sendJson(res, 200, {service, endpoint: syntheticOrigin || AGENT_MAIL_ENDPOINT, projectKey: AGENT_MAIL_PROJECT, requiresAuthorization: true, messageBodiesRead: false, readOnly: true})
         }
@@ -735,30 +736,37 @@ export async function startRumeServer(options = {}) {
         if (typeof identity !== 'string' || !identity || identity !== agent) throw new RumeError('Select the exact Agent Mail identity you are authorized to read.', 403, 'identity-mismatch')
         try {
           const controller = new AbortController()
+          connectorControllers.add(controller)
           const timeoutMs = options.fleetConnector?.timeoutMs
           const timeout = setTimeout(() => controller.abort(), typeof timeoutMs === 'number' ? Math.min(30000, Math.max(100, timeoutMs)) : 10000)
           res.on('close', () => {
             if (!res.writableEnded) controller.abort()
+            connectorControllers.delete(controller)
           })
-          let connector
           try {
-            connector = await createFleetConnector({
-              endpoint,
-              token,
-              identity,
-              agent,
-              syntheticOrigin,
-              fetchImpl: options.fleetConnector?.fetchImpl || fetch,
-              timeoutMs: options.fleetConnector?.timeoutMs,
-              signal: controller.signal,
-            })
+            let connector
+            try {
+              connector = await createFleetConnector({
+                endpoint,
+                token,
+                identity,
+                agent,
+                syntheticOrigin,
+                fetchImpl: options.fleetConnector?.fetchImpl || fetch,
+                timeoutMs: options.fleetConnector?.timeoutMs,
+                signal: controller.signal,
+              })
+            } finally {
+              clearTimeout(timeout)
+            }
+            const result = await connector.checkInbox(projectKey || AGENT_MAIL_PROJECT)
+            logger(`Connector check ${result.ok ? 'ok' : 'failed'} for ${identity.replace(/[^A-Za-z0-9_-]/g,'')}`)
+            // The response deliberately contains counts only, never message content or credentials.
+            return sendJson(res, 200, result)
           } finally {
             clearTimeout(timeout)
+            connectorControllers.delete(controller)
           }
-          const result = await connector.checkInbox(projectKey || AGENT_MAIL_PROJECT)
-          logger(`Connector check ${result.ok ? 'ok' : 'failed'} for ${identity.replace(/[^A-Za-z0-9_-]/g,'')}`)
-          // The response deliberately contains counts only, never message content or credentials.
-          return sendJson(res, 200, result)
         } catch (error) {
           if (error instanceof FleetConnectorError) throw new RumeError(error.message, error.status, error.code)
           throw new RumeError('Connector check failed.', 502, 'connector-failed')
@@ -1318,6 +1326,8 @@ export async function startRumeServer(options = {}) {
       clearInterval(sessionSweep)
       for (const session of mcpSessions.values()) session.bridge.close()
       mcpSessions.clear()
+      for (const controller of connectorControllers) controller.abort()
+      connectorControllers.clear()
       store.wakeAllWaiters()
       for (const client of [...sseClients]) {
         cleanupSse(client)
@@ -1339,7 +1349,7 @@ export async function startRumeServer(options = {}) {
       const forceTimer = setTimeout(() => {
         server.closeAllConnections?.()
         finish()
-      }, 1500)
+      }, 250)
       forceTimer.unref?.()
     })
     return closing

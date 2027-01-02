@@ -5,6 +5,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureConfig, rumeHome, rumePaths } from './config.mjs'
 import { startRumeServer, VERSION } from './server.mjs'
+import { resolveQaConnector } from './qa-mode.mjs'
 
 function parseArgs(argv) {
   const options = {}
@@ -61,6 +62,17 @@ async function main() {
     return
   }
   const dataFile = config.dataDir ? join(config.dataDir, 'rume-data.json') : paths.data
+  let qaConnector = null
+  try {
+    qaConnector = resolveQaConnector(process.env, {
+      home,
+      profile: process.env.HABIFF_RUME_PROFILE || '',
+    })
+  } catch (error) {
+    process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = 1
+    return
+  }
 
   let running
   try {
@@ -76,6 +88,7 @@ async function main() {
       updateCheck: config.updateCheck !== false,
       version: VERSION,
       logger: (message) => process.stderr.write(`[rume] ${message}\n`),
+      fleetConnector: qaConnector || {},
     })
   } catch (error) {
     if (error?.code === 'EADDRINUSE') {

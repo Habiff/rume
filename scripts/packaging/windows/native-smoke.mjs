@@ -1,36 +1,42 @@
 import {execFileSync,spawn} from 'node:child_process'
-import {mkdtempSync,readFileSync,writeFileSync,renameSync,mkdirSync,readdirSync,existsSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+import {mkdtempSync,readFileSync,writeFileSync,renameSync,mkdirSync,readdirSync,existsSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {setTimeout as delay} from 'node:timers/promises'
 import {once} from 'node:events'
 import assert from 'node:assert/strict'
-import {DIST} from '../common.mjs'
+import {DIST, ROOT} from '../common.mjs'
 import {installPlan} from '../../../packages/rume/src/update.mjs'
+import {assertCustomerPayload} from './payload-guard.mjs'
 const work=mkdtempSync(join(tmpdir(),'RumeQA-'))
 const root=join(work,'Programs','RumePreview'), home=join(work,'RumePreview','data')
 const trap=join(work,'not-preview')
 mkdirSync(trap); writeFileSync(join(trap,'sentinel'),'untouched')
 writeFileSync(join(work,'.rume-qa'),'synthetic')
-const opts={cwd:work,env:{...process.env,HABIFF_RUME_HOME:trap,RUME_REQUIRE_FIXTURE:'1'},timeout:120000}
-const fixturePath=join(work,'fleet-connector-fixture.mjs')
-const serverUrl=pathToFileURL(join(stage,'app','src','server.mjs')).href
-writeFileSync(fixturePath, `import { startRumeServer } from '${serverUrl}'
-const fetchImpl = async (url, init) => {
-  /* Synthetic QA fixture marker — do not ship */
-  const body = JSON.parse(init.body)
-  const headers = {'content-type':'application/json'}
-  if (body.method === 'notifications/initialized') return new Response(null,{status:202,headers})
-  const {id,method}=body
-  const result=method==='initialize'?{protocolVersion:'2025-06-18',capabilities:{}}:
-    method==='tools/list'?{tools:[{name:'fetch_inbox'}]}:
-    method==='tools/call'?{content:[{type:'text',text:JSON.stringify({messages:[{id:1,body:'must not display'}],unread_count:1})}]}:{}
-  return new Response(JSON.stringify({jsonrpc:'2.0',id,result}),{status:200,headers})
+writeFileSync(join(work,'agent-mail-token'),crypto.randomUUID())
+const nativeDirs=readdirSync(DIST).filter(n=>n.startsWith('native-')&&existsSync(join(DIST,n,'stage','app','src'))).sort()
+assert.ok(nativeDirs.length,'staged customer payload not found')
+const staged=join(DIST,nativeDirs.at(-1),'stage')
+assert.ok(assertCustomerPayload(staged) > 0)
+const fixturePath=join(ROOT,'scripts','packaging','windows','test-fixtures','agent-mail-fixture.mjs')
+const fixture=spawn(process.execPath,[fixturePath],{cwd:work,env:{...process.env,HABIFF_RUME_QA:work},stdio:['ignore','pipe','inherit']})
+let fixtureOutput=''
+fixture.stdout.on('data',chunk=>{fixtureOutput+=chunk})
+let fixtureUrl=''
+for(let i=0;i<100;i++) {
+  try { fixtureUrl=JSON.parse(fixtureOutput).url; if(fixtureUrl) break } catch {}
+  await delay(50)
 }
-await startRumeServer({home:process.argv[2],host:'127.0.0.1',port:0,ownerToken:process.argv[3],agentKey:process.argv[4],wake:false,updateCheck:false,env:{RUME_REQUIRE_FIXTURE:'1'},fleetConnector:{syntheticOrigin:'http://127.0.0.1:18765/mcp/',fetchImpl}})
-`)
-const qaEnv = phase => phase==='resume' ? {...opts.env, NODE_OPTIONS:'--import='+pathToFileURL(fixturePath).href} : opts.env
+assert.ok(fixtureUrl,'synthetic loopback MCP did not start')
+const fixtureOrigin=new URL(fixtureUrl)
+assert.equal(fixtureOrigin.protocol,'http:')
+assert.equal(fixtureOrigin.hostname,'127.0.0.1')
+assert.match(fixtureOrigin.pathname,/^\/mcp\/?$/)
+writeFileSync(join(work,'agent-mail-origin'),fixtureUrl)
+const opts={cwd:work,env:{...process.env,HABIFF_RUME_HOME:trap,RUME_REQUIRE_FIXTURE:'1'},timeout:120000}
+const qaEnv = () => ({...opts.env})
+process.on('exit',()=>{try{fixture.kill('SIGTERM')}catch{}})
 const active=()=>readFileSync(join(root,'current.txt'),'utf8')
 const version=()=>JSON.parse(readFileSync(join(active(),'app','package.json'))).version
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
@@ -81,8 +87,10 @@ console.log('PASS 0.2.0 legacy server, failed activation rollback, silent 0.4.0 
 const {RumeClient}=await load('client')
 const agent=new RumeClient(cfg)
 let queuedId, savedPickup
-for(const phase of ['send','reply','resume']) {
+let connectorCalls=0
+for(const phase of ['send','reply','resume','connector']) {
   writeFileSync(join(work,'phase'),phase)
+  rmSync(join(work,'agent-mail-receipt.json'),{force:true})
   const child=spawn(join(active(),'Rume.exe'),['--test-room'],{...opts,env:qaEnv(phase),stdio:'ignore'})
   const done=once(child,'exit')
   if(phase==='reply') {
@@ -119,6 +127,13 @@ for(const phase of ['send','reply','resume']) {
       console.log('PASS third installed launch: two reconnects, identical receipt and one reply')
     }
   }
+  if(phase==='connector') {
+    const receipt=JSON.parse(readFileSync(join(work,'agent-mail-receipt.json'),'utf8'))
+    assert.deepEqual(receipt,{calls:1,tool:'fetch_inbox',agent:'rakazo-rume',includeBodies:false,markRead:false})
+    connectorCalls++
+    console.log('PASS installed synthetic connector: visible form, exact loopback MCP, read-only, cleared authorization')
+  }
   console.log('PASS installed WebView2',phase,'isolated home')
 }
+assert.equal(connectorCalls,1)
 console.log('Synthetic polling fixture only; no automatic wake or live harness claim')

@@ -2,6 +2,7 @@ import { stageApp, DIST, ROOT } from '../common.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, copyFileSync, readFileSync, writeFileSync, statSync, existsSync, readdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { assertCustomerPayload } from './payload-guard.mjs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 
@@ -20,16 +21,7 @@ const stage = join(work, 'stage')
 const tools = join(ROOT, 'scripts', 'packaging', 'windows')
 const publish = (name, out, ...options) => run('dotnet','publish',join(tools,name),'-c','Release','-r','win-x64','--self-contained','true','-o',out,...options)
 await stageApp(stage)
-assert.ok(!readdirSync(join(stage,'app','src')).some(name=>name.includes('fixture')))
-for (const name of readdirSync(join(stage,'app','src'))) {
-  const file = join(stage,'app','src',name)
-  if (name.endsWith('.mjs')) assert.ok(!readFileSync(file,'utf8').includes('Synthetic QA fixture marker — do not ship'), 'QA fixture leaked into staged app')
-}
-assert.ok(!readdirSync(join(stage,'app','src')).some(name=>name.includes('fixture')))
-for (const name of readdirSync(join(stage,'app','src'))) {
-  const file = join(stage,'app','src',name)
-  if (name.endsWith('.mjs')) assert.ok(!readFileSync(file,'utf8').includes('Synthetic QA fixture marker — do not ship'), 'QA fixture leaked into staged app')
-}
+assertCustomerPayload(stage)
 mkdirSync(join(stage,'runtime'))
 copyFileSync(process.execPath, join(stage,'runtime','node.exe'))
 copyFileSync(join(dirname(process.execPath),'LICENSE'), join(stage,'runtime','LICENSE'))

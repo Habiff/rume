@@ -4,7 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync,realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {qaCommand} from './qa-command.mjs'
+import {qaCommand,redactQaText} from './qa-command.mjs'
 import {pathToFileURL} from 'node:url'
 import assert from 'node:assert/strict'
 import {DIST,ROOT} from '../common.mjs'
@@ -31,13 +31,14 @@ const pathEvidence=async(label)=>{
 }
 await pathEvidence('before-legacy-update')
 const env={...process.env,HABIFF_RUME_HOME:home,HABIFF_RUME_HOST:'127.0.0.1',RUME_REQUIRE_FIXTURE:'1',HABIFF_RUME_QA:work,HABIFF_RUME_PROFILE:join(work,'RumePreview'),HABIFF_RUME_UPDATE_CHECK:'0',CI:'true'}
+assert.equal(env.RUME_QA_CONTINUITY_NATIVE,'1','native continuity gate must be explicitly enabled')
 const active=()=>readFileSync(join(root,'current.txt'),'utf8').trim()
 const runtime=()=>join(active(),'runtime','node.exe')
 const bin=()=>join(active(),'app','bin','habiff-rume.mjs')
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
 let evidenceIndex=0
 const run=async(file,args,options={})=>{
- try { return await qaCommand(file,args,{cwd:work,env,secrets:existsSync(join(home,'config.json'))?[cfg().ownerToken,cfg().agentKey]:[],...options}) }
+ try { return await qaCommand(file,args,{cwd:work,env,secrets:()=>existsSync(join(home,'config.json'))?currentSecrets():[],...options}) }
  catch(error) {
   const index=evidenceIndex++
   writeFileSync(join(work,'qa-evidence',`command-${index}.txt`),error.message)
@@ -48,6 +49,7 @@ const run=async(file,args,options={})=>{
 let running
 let client
 const cfg=()=>JSON.parse(readFileSync(join(home,'config.json'),'utf8'))
+const currentSecrets=()=>[cfg().ownerToken,cfg().agentKey,...Object.values(cfg().agentKeys||{})]
 const waitReady=async()=>{
  const {RumeClient}=await load('client')
  client=new RumeClient(cfg())
@@ -109,7 +111,56 @@ try{
  assert.equal((await client.search({query:'update keeps data'})).results[0].id,saved.messageId)
  assert.deepEqual({ownerToken:cfg().ownerToken,agentKey:cfg().agentKey,url:cfg().url},{ownerToken:saved.ownerToken,agentKey:saved.agentKey,url:saved.url})
  console.log('PASS actual 0.4.0 to 0.4.1 update, health reconnect, same data and keys')
+ // The installed candidate, not just a checkout, owns this connector process.
+ // Its HarnessClient calls the real installed loopback server through the
+ // same HTTP contract used by a consumer harness. No external provider.
+ const {HarnessClient}=await load('harness-client')
+ const owner=new (await load('client')).RumeClient({url:cfg().url,ownerToken:cfg().ownerToken})
+ const agentName='continuity-fixture'
+ const keyResult=await run(runtime(),[bin(),'key','create',agentName,'--json'])
+ const keyResponse=JSON.parse(redactQaText(keyResult.stdout.split('\n')[0],currentSecrets()))
+ assert.equal(keyResponse.name,agentName)
+ assert.equal(keyResponse.key,'[redacted]','key must not be printed or retained in logs')
+ const fixtureAgentKey=cfg().agentKeys?.[agentName]
+ assert.equal(typeof fixtureAgentKey,'string')
+ assert.equal(keyResult.stdout.includes(fixtureAgentKey),false,'CLI JSON must redact the new agent key')
+ const updatedConfig=cfg()
+ assert.equal(updatedConfig.agentKeys[agentName],fixtureAgentKey)
  await stop()
+ await start()
+ const created=await owner.harnessOwner('register',{agent:agentName,capabilities:['receipt.sum'],ttlMs:3600000})
+ assert.equal(created.connector.agent,agentName)
+ const credential={connectorId:created.connector.id,secret:created.secret}
+ assert.equal(created.connector.secret,undefined)
+ const connector=new HarnessClient({url:cfg().url,agentKey:fixtureAgentKey,...credential})
+ const connected=await connector.connect()
+ assert.equal(connected.agent,agentName)
+ const task=(await owner.task({action:'create',id:'continuity-restart',to:agentName,capabilityScope:['receipt.sum'],payload:{cents:[100,250]},requiresApproval:false})).task
+ const originalAttempt=task.attemptId
+ const events=await connector.poll({wait:0})
+ assert.equal(events.length,1)
+ assert.equal(events[0].taskId,'continuity-restart')
+ await connector.ack(events[0])
+ await connector.start(events[0])
+ connector.close()
+ await stop()
+ await start()
+ const persisted=(await owner.task({action:'get',id:'continuity-restart'})).task
+ assert.equal(persisted.state,'unknown')
+ assert.equal(persisted.attemptId,originalAttempt)
+ const resumed=new HarnessClient({url:cfg().url,agentKey:fixtureAgentKey,...credential})
+ await resumed.connect()
+ assert.deepEqual(await resumed.poll({wait:0}),[],'installed reconnect must not replay started work')
+ const reconciled=await resumed.complete(events[0],{note:'installed continuity reconciled'},'continuity-restart-result')
+ assert.equal(reconciled.state,'completed')
+ assert.deepEqual(await resumed.poll({wait:0}),[],'installed reconciled work must not replay')
+ assert.equal((await owner.task({action:'get',id:'continuity-restart'})).task.state,'completed')
+ assert.equal(JSON.parse(readFileSync(join(home,'rume-data.json'),'utf8')).harnessDeliveries.length,1)
+ resumed.close()
+ console.log('PASS installed native harness reconnect: started outcome unknown, no replay, one reconciliation')
+ await stop()
+ // Continue the existing forced rollback path with the same persisted
+ // consumer task and receipt. The installer already advanced from 0.4.0.
  // The repaired 0.4.1 updater must roll back from the QA-only target.
  canonicalizePreviewPointer(join(root,'current.txt'))
  const rolled=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256],{allowExit1:true})).stdout)

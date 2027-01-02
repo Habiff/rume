@@ -14,8 +14,9 @@ test('Windows lifecycle QA follows the updater CLI ownership and preserves redac
  assert.ok(text.includes("qaCommand(file,args"))
  const helper = readFileSync(new URL('../../../scripts/packaging/windows/qa-command.mjs', import.meta.url), 'utf8')
  assert.match(helper, /exitCode: safe.code/)
- assert.match(helper, /redactQaText\(stdout, secrets\)/)
- assert.match(helper, /redactQaText\(stderr, secrets\)/)
+ assert.match(helper, /redactQaText\(stdout, currentSecrets\)/)
+ assert.match(helper, /redactQaText\(stderr, currentSecrets\)/)
+ assert.match(helper, /typeof secrets === 'function' \? secrets\(\) : secrets/)
 })
 
 test('stop keeps identity verification before killing an owned PID', async () => {

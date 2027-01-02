@@ -26,7 +26,8 @@ export function qaCommand(file, args, { env = process.env, cwd, timeout = 120000
     }, timeout)
     const finish = result => {
       clearTimeout(timer)
-      const safe = { ...result, stdout: redactQaText(stdout, secrets), stderr: redactQaText(stderr, secrets) }
+      const currentSecrets = typeof secrets === 'function' ? secrets() : secrets
+      const safe = { ...result, stdout: redactQaText(stdout, currentSecrets), stderr: redactQaText(stderr, currentSecrets) }
       console.log(JSON.stringify({ qaCommand: args[0] || file, exitCode: safe.code, signal: safe.signal || null, stdout: safe.stdout, stderr: safe.stderr }))
       if (result.code !== 0 && !(allowExit1 && result.code === 1 && !result.signal)) {
         reject(new Error(`QA command failed (exit ${safe.code ?? safe.signal}): ${safe.stdout}\n${safe.stderr}`))

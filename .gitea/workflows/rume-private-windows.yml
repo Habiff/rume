@@ -11,6 +11,7 @@ jobs:
       EXPECTED_COMMIT: ${{ github.sha }}
       RUME_QA_PREVIOUS_COMMIT: e921b0674bc69aa7b220da5805f86995afec6f8b
       RUME_QA_PREVIOUS_TREE: f08a7b500292fa96b0a2979e29c55f02134d93a1
+      RUME_QA_CONTINUITY_NATIVE: '1'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
       - uses: actions/checkout@v4
@@ -38,4 +39,4 @@ jobs:
       - name: ACK restart and delivery
         if: always()
         shell: powershell
-        run: node --test packages/rume/test/practice.test.mjs packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs packages/rume/test/harness-reconnect.test.mjs
+        run: node --test packages/rume/test/practice.test.mjs packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-reconnect.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs

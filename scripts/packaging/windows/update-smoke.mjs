@@ -1,10 +1,10 @@
 // Actual installed CLI update, health reconnect and rollback on runner5.
-import {execFileSync,spawn} from 'node:child_process'
+import {execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
-import {copyFileSync,mkdtempSync,readFileSync,writeFileSync} from 'node:fs'
+import {copyFileSync,mkdtempSync,readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {once} from 'node:events'
+import {qaCommand} from './qa-command.mjs'
 import {pathToFileURL} from 'node:url'
 import assert from 'node:assert/strict'
 import {DIST,ROOT} from '../common.mjs'
@@ -12,6 +12,7 @@ import {startQaLoopback} from './qa-loopback.mjs'
 
 const work=mkdtempSync(join(tmpdir(),'RumeQA-'))
 writeFileSync(join(work,'.rume-qa'),'synthetic')
+mkdirSync(join(work,'qa-evidence'),{recursive:true})
 const fixture=await startQaLoopback(work)
 const root=join(work,'Programs','RumePreview'),home=join(work,'RumePreview','data')
 const env={...process.env,HABIFF_RUME_HOME:home,HABIFF_RUME_HOST:'127.0.0.1',RUME_REQUIRE_FIXTURE:'1',HABIFF_RUME_QA:work,HABIFF_RUME_PROFILE:join(work,'RumePreview'),HABIFF_RUME_UPDATE_CHECK:'0',CI:'true'}
@@ -19,43 +20,37 @@ const active=()=>readFileSync(join(root,'current.txt'),'utf8')
 const runtime=()=>join(active(),'runtime','node.exe')
 const bin=()=>join(active(),'app','bin','habiff-rume.mjs')
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
-const run=(file,args,options={})=>new Promise((resolve,reject)=>{
- const child=spawn(file,args,{cwd:work,env,stdio:['ignore','pipe','pipe'],...options})
- let stdout='',stderr=''
- child.stdout.on('data',chunk=>stdout+=chunk)
- child.stderr.on('data',chunk=>stderr+=chunk)
- const timer=setTimeout(()=>{child.kill();reject(new Error(`${file} timed out: ${stderr}`))},options.timeout||120000)
- child.on('error',reject)
- child.on('exit',(code,signal)=>{clearTimeout(timer);if(code!==0)reject(new Error(`${file} ${args.join(' ')} exited ${code??signal}: ${stderr}`));else resolve({stdout,stderr})})
-})
-let service
+let evidenceIndex=0
+const run=async(file,args)=>{
+ try { return await qaCommand(file,args,{cwd:work,env,secrets:existsSync(join(home,'config.json'))?[cfg().ownerToken,cfg().agentKey]:[]}) }
+ catch(error) {
+  const index=evidenceIndex++
+  writeFileSync(join(work,'qa-evidence',`command-${index}.txt`),error.message)
+  console.error(`QA command evidence: qa-evidence/command-${index}.txt`)
+  throw error
+ }
+}
+let running
 let client
 const cfg=()=>JSON.parse(readFileSync(join(home,'config.json'),'utf8'))
 const start=async()=>{
- assert.equal(service,undefined)
+ assert.equal(running,undefined)
  const {resolveQaConnector}=await load('qa-mode')
  assert.equal(resolveQaConnector(env,{home,profile:env.HABIFF_RUME_PROFILE}).syntheticOrigin,fixture.origin)
- service=spawn(runtime(),[join(active(),'app','src','serve.mjs'),'--host','127.0.0.1','--port',String(cfg().port)],{cwd:work,env,stdio:['ignore','pipe','pipe']})
- let stdout='',stderr=''
- service.stdout.on('data',c=>stdout+=c)
- service.stderr.on('data',c=>stderr+=c)
+ await run(runtime(),[bin(),'start','--json','--no-open'])
  const {RumeClient}=await load('client')
  client=new RumeClient(cfg())
  for(let i=0;i<150;i++){
-  if(service.exitCode!==null)throw new Error(`installed server exited: ${stderr}`)
   try{if((await client.health()).ok)return}catch{}
   await delay(100)
  }
- throw new Error(`installed server did not start: ${stderr}`)
+ throw new Error('installed server did not become healthy')
 }
 const stop=async()=>{
- if(!service)return
- if(service.exitCode!==null){service=undefined;return}
- const exited=once(service,'exit')
+ if(!running)return
  const {cmdStop}=await load('cli')
  await cmdStop(['--json'],{home,env})
- await Promise.race([exited,delay(10000).then(()=>{throw new Error('installed server did not stop')})])
- service=undefined
+ running=undefined
 }
 try{
  execFileSync(join(DIST,'previous-setup','PreviousFixture.exe'),['--test-install'],{cwd:work,env,timeout:120000})

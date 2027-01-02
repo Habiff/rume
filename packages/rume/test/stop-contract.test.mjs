@@ -5,12 +5,17 @@ import { cmdStop } from '../src/cli.mjs'
 
 const smoke = () => readFileSync(new URL('../../../scripts/packaging/windows/update-smoke.mjs', import.meta.url), 'utf8')
 
-test('Windows lifecycle QA uses identity-verified stop, not a POSIX signal', () => {
+test('Windows lifecycle QA follows the updater CLI ownership and preserves redacted evidence', () => {
   const text = smoke()
   assert.ok(!text.includes("service.kill('SIGTERM')"), 'Windows does not emulate Node SIGTERM as process termination')
-  assert.match(text, /load\('cli'\)/)
+  assert.match(text, /bin\(\),'start','--json','--no-open'/)
   assert.ok(text.includes("cmdStop(['--json'],{home,env})"))
-  assert.ok(text.includes("once(service,'exit')"))
+  assert.ok(!text.includes("src','serve.mjs'"), 'do not create a second foreground owner')
+ assert.ok(text.includes("qaCommand(file,args"))
+ const helper = readFileSync(new URL('../../../scripts/packaging/windows/qa-command.mjs', import.meta.url), 'utf8')
+ assert.match(helper, /exitCode: safe.code/)
+ assert.match(helper, /redactQaText\(stdout, secrets\)/)
+ assert.match(helper, /redactQaText\(stderr, secrets\)/)
 })
 
 test('stop keeps identity verification before killing an owned PID', async () => {
@@ -20,4 +25,20 @@ test('stop keeps identity verification before killing an owned PID', async () =>
   const stop = source.slice(source.indexOf('export async function cmdStop'))
   assert.ok(stop.indexOf('verifiedRume') < stop.indexOf('process.kill'))
   assert.match(stop, /status\?\.instanceId !== health\.instanceId/)
+})
+
+import { qaCommand, redactQaText } from '../../../scripts/packaging/windows/qa-command.mjs'
+
+test('QA child evidence includes redacted stdout, stderr and exit code', async () => {
+  assert.equal(redactQaText('https://127.0.0.1/#sensitiveToken', ['sensitiveToken']), 'https://127.0.0.1/#[redacted]')
+  assert.equal(redactQaText('{"ownerToken":"hidden1234"}', ['hidden1234']), '{"ownerToken":"[redacted]"}')
+  const success = await qaCommand(process.execPath, ['-e', "console.log('ok'); console.error('ready')"])
+  assert.equal(success.code, 0)
+  assert.equal(success.stdout.trim(), 'ok')
+  assert.equal(success.stderr.trim(), 'ready')
+  await assert.rejects(qaCommand(process.execPath, ['-e', "console.error('failed'); process.exitCode=1"]), error => {
+    assert.match(error.message, /exit 1/)
+    assert.match(error.message, /failed/)
+    return true
+  })
 })

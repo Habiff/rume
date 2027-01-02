@@ -21,6 +21,7 @@ const staged=join(DIST,nativeDirs.at(-1),'stage')
 assert.ok(assertCustomerPayload(staged) > 0)
 const fixturePath=join(ROOT,'scripts','packaging','windows','test-fixtures','agent-mail-fixture.mjs')
 const fixture=spawn(process.execPath,[fixturePath],{cwd:work,env:{...process.env,HABIFF_RUME_QA:work},stdio:['ignore','pipe','inherit']})
+try {
 let fixtureOutput=''
 fixture.stdout.on('data',chunk=>{fixtureOutput+=chunk})
 let fixtureUrl=''
@@ -36,7 +37,7 @@ assert.match(fixtureOrigin.pathname,/^\/mcp\/?$/)
 writeFileSync(join(work,'agent-mail-origin'),fixtureUrl)
 const opts={cwd:work,env:{...process.env,HABIFF_RUME_HOME:trap,RUME_REQUIRE_FIXTURE:'1'},timeout:120000}
 const qaEnv = () => ({...opts.env})
-process.on('exit',()=>{try{fixture.kill('SIGTERM')}catch{}})
+
 const active=()=>readFileSync(join(root,'current.txt'),'utf8')
 const version=()=>JSON.parse(readFileSync(join(active(),'app','package.json'))).version
 const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
@@ -137,3 +138,22 @@ for(const phase of ['send','reply','resume','connector']) {
 }
 assert.equal(connectorCalls,1)
 console.log('Synthetic polling fixture only; no automatic wake or live harness claim')
+} finally {
+  // An external fixture keeps Node's event loop alive; the exit event cannot
+  // clean it up. Terminate only this test's child, and bound shutdown.
+  if (fixture.exitCode === null && fixture.signalCode === null) {
+    const closed=once(fixture,'exit')
+    let timer
+    try {
+      fixture.kill('SIGTERM')
+      await Promise.race([closed,new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('synthetic fixture teardown timed out')),5000)
+      })])
+    } finally {
+      clearTimeout(timer)
+      if (fixture.exitCode === null && fixture.signalCode === null) fixture.kill('SIGKILL')
+    }
+  }
+  fixture.stdout?.destroy()
+  console.log('PASS synthetic fixture teardown')
+}

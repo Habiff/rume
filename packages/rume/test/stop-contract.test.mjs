@@ -9,7 +9,7 @@ test('Windows lifecycle QA follows the updater CLI ownership and preserves redac
   const text = smoke()
   assert.ok(!text.includes("service.kill('SIGTERM')"), 'Windows does not emulate Node SIGTERM as process termination')
   assert.match(text, /bin\(\),'start','--json','--no-open'/)
-  assert.ok(text.includes("cmdStop(['--json'],{home,env})"))
+  assert.ok(text.includes("bin(),'stop','--json'"))
   assert.ok(!text.includes("src','serve.mjs'"), 'do not create a second foreground owner')
  assert.ok(text.includes("qaCommand(file,args"))
  const helper = readFileSync(new URL('../../../scripts/packaging/windows/qa-command.mjs', import.meta.url), 'utf8')

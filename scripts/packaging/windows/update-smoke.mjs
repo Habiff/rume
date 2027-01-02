@@ -66,8 +66,7 @@ const start=async()=>{
 }
 const stop=async()=>{
  if(!running)return
- const {cmdStop}=await load('cli')
- await cmdStop(['--json'],{home,env})
+ await run(runtime(),[bin(),'stop','--json'])
  running=undefined
 }
 try{
@@ -82,7 +81,7 @@ try{
  const saved={ownerToken:cfg().ownerToken,agentKey:cfg().agentKey,url:cfg().url,messageId:message.message.id}
  const expected=(name)=>JSON.parse(readFileSync(join(DIST,name,'receipt.json'),'utf8'))
  const expectedCurrent=expected('private-preview'),expectedPrevious=expected('previous-setup'),expectedRollback=expected('rollback-setup')
- const rollbackInstaller=join(DIST,'rollback-setup','Rume-Rollback-Setup.exe')
+ const rollbackInstaller=join(DIST,'rollback-setup','Rume-Preview-Setup.exe')
  // The genuine 0.4.0 updater must roll back through the repaired installer
  // before the same genuine 0.4.0 app upgrades to the 0.4.1 bridge.
  const legacyRollback=JSON.parse((await run(runtime(),[bin(),'update','--json','--from',rollbackInstaller,'--checksum',expectedRollback.sha256])).stdout)

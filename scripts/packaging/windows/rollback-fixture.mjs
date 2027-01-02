@@ -32,8 +32,8 @@ copyFileSync(join(out, 'launcher', 'Rume.exe'), join(stage, 'Rume.exe'))
 const zip = join(out, 'payload.zip')
 execFileSync('python', ['-m', 'zipfile', '-c', zip, ...['app', 'runtime', 'Rume.exe'].map(name => join(stage, name))])
 execFileSync('python', [join(tools, 'verify_payload.py'), stage, zip])
-publish(out, '-p:AssemblyName=Rume-Rollback-Setup', `-p:Payload=${zip}`)
-const installer = join(out, 'Rume-Rollback-Setup.exe')
+publish(out, '-p:AssemblyName=Rume-Preview-Setup', `-p:Payload=${zip}`)
+const installer = join(out, 'Rume-Preview-Setup.exe')
 const receipt = {
   kind: 'qa-only-rollback-target',
   version: '0.4.2-rollback.1',

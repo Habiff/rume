@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { DIST, ROOT, packageVersion } from '../common.mjs'
 import { qaCommand, redactQaText } from './qa-command.mjs'
+import { waitForProcessExit } from './process-exit.mjs'
 
 const PUBLIC_020 = {
   url: 'https://github.com/Habiff/rume/releases/download/v0.2.0/Rume-0.2.0-windows-x64-setup.exe',
@@ -105,18 +106,48 @@ async function waitHealth(expectedVersion) {
   }
   throw new Error(`installed server did not become healthy: ${last?.message || 'no response'}`)
 }
+function serverPid() {
+  try {
+    const pid = Number(readFileSync(join(home, 'rume.pid'), 'utf8').trim())
+    return Number.isInteger(pid) && pid > 0 ? pid : null
+  } catch {
+    return null
+  }
+}
+async function runningPid() {
+  try {
+    const cfg = config()
+    const health = await (await fetch(`${cfg.url}/api/health`, { signal: AbortSignal.timeout(2000) })).json()
+    return health?.ok && Number.isInteger(health.pid) && health.pid > 0 ? health.pid : null
+  } catch {
+    return null
+  }
+}
+async function waitForPidExit(pid, label) {
+  if (!pid) return
+  assert.equal(await waitForProcessExit(pid), true, `${label} process ${pid} did not exit`)
+}
 async function start() {
   assert.equal(serverRunning, false)
+  const already = await runningPid()
+  assert.equal(already, null, `refusing to start over live server pid ${already}`)
   await exec(join(stableRoot, 'runtime', 'node.exe'), [join(stableRoot, 'app', 'bin', 'habiff-rume.mjs'), 'start', '--json', '--no-open'])
   serverRunning = true
   await waitHealth()
+  assert.ok(serverPid(), 'running server must publish its pid before health')
 }
 async function stop() {
   const node = join(stableRoot, 'runtime', 'node.exe')
   const cli = join(stableRoot, 'app', 'bin', 'habiff-rume.mjs')
+  // Capture the live process first. The old 0.2.0 CLI can report the HTTP
+  // listener gone before its process has fully exited; the pid file remains
+  // until exit and is the exact process to wait on.
+  const healthPid = await runningPid()
+  const pid = healthPid || (serverRunning ? serverPid() : null)
   if (existsSync(node) && existsSync(cli)) {
     await exec(node, [cli, 'stop', '--json']).catch(() => {})
   }
+  await waitForPidExit(pid, 'stopped server')
   serverRunning = false
 }
 async function install(installer, args = []) {

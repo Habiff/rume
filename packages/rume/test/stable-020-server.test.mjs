@@ -18,7 +18,7 @@ test('real 0.2.0 server -> current -> 0.2.0 preserves credentials/messages, repl
   const home = mkdtempSync(join(tmpdir(), 'rume-stable-server-'))
   mkdirSync(home, { recursive: true })
   const port = 45000 + Math.floor(Math.random() * 1000)
-  let child = null
+  const running = new Set()
   let stderr = ''
 
   function clientFor(version, port, config) {
@@ -27,31 +27,52 @@ test('real 0.2.0 server -> current -> 0.2.0 preserves credentials/messages, repl
   }
 
   async function start(root, expectedVersion) {
-    child = spawn(process.execPath, [join(root, 'src', 'serve.mjs'), '--port', String(port), '--host', '127.0.0.1'], {
+    stderr = ''
+    const child = spawn(process.execPath, [join(root, 'src', 'serve.mjs'), '--port', String(port), '--host', '127.0.0.1'], {
       env: { ...process.env, HABIFF_RUME_HOME: home, HABIFF_RUME_PORT: String(port), HABIFF_RUME_HOST: '127.0.0.1', HABIFF_RUME_UPDATE_CHECK: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    running.add(child)
+    child.once('exit', () => { running.delete(child) })
     child.stderr.on('data', chunk => { stderr += chunk })
-    let config = null
+    let exited = null
+    child.once('exit', (code, signal) => { exited = { code, signal } })
+    let lastError = null
+    // Do not read config.json while the old server is starting. Its
+    // ensureConfig() atomically renames config.json.<pid>.tmp over
+    // config.json; a concurrent Windows reader can make that replacement
+    // fail with EPERM. Health is only reachable after that write finishes.
     for (let i = 0; i < 200; i++) {
+      let health = null
       try {
-        config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
-        const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()
-        if (health.ok) {
-          assert.equal(health.version, expectedVersion)
-          return { config, client: clientFor(expectedVersion, port, config) }
-        }
+        health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()
       } catch (error) {
-        if (i === 199) throw new Error(`${expectedVersion}: ${stderr || error.message}`)
+        lastError = error
       }
+      if (health?.ok) {
+        assert.equal(health.version, expectedVersion)
+        const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+        return { config, client: clientFor(expectedVersion, port, config) }
+      }
+      if (exited) throw new Error(`${expectedVersion} exited before readiness (${exited.code ?? exited.signal}): ${stderr || lastError?.message || 'no health response'}`)
+      if (i === 199) throw new Error(`${expectedVersion}: ${stderr || lastError?.message || 'no health response'}`)
       await delay(50)
     }
     throw new Error('server did not start')
   }
 
   async function stop() {
-    if (!child || child.exitCode !== null) return
-    await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM') })
+    const children = [...running]
+    running.clear()
+    await Promise.all(children.map(async (current) => {
+      if (current.exitCode !== null || current.signalCode !== null) return
+      const exited = new Promise(resolve => current.once('exit', resolve))
+      current.kill('SIGTERM')
+      await Promise.race([
+        exited,
+        delay(5000).then(() => { throw new Error(`server did not exit after SIGTERM: ${stderr}`) }),
+      ])
+    }))
   }
 
   async function api(client, path, body, auth = 'owner') {

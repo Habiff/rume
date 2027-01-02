@@ -30,19 +30,34 @@ const legacy=()=>startRumeServer({...cfg,version:undefined,home,env:{}})
 const {RumeClient:Legacy}=await load('client')
 const client=new Legacy(cfg)
 const post=(c,path,body)=>c.request('POST',path,{body,auth:'agent'})
+let before
 const seed=await legacy()
 try {
   assert.equal(seed.version,'0.2.0')
   await post(client,'/api/agents/register',{name:'helper'})
-  await post(client,'/api/messages',{from:'helper',text:'legacy fixture',channel:'general'})
+  await post(client,'/api/agents/register',{name:'archive'})
+  await post(client,'/api/messages',{from:'helper',text:'@archive legacy fixture',channel:'general'})
+  before=(await client.search({query:'legacy fixture'})).results
+  assert.equal(before.length,1)
+  assert.equal(before[0].text,'@archive legacy fixture')
 } finally {await seed.close()}
 const [step]=installPlan({kind:'native',platform:'win32',source:join(DIST,'private-preview','Rume-Preview-Setup.exe')})
 const update=()=>execFileSync(step.command,step.args,opts)
 const fail=join(work,'fail-activation'); writeFileSync(fail,'after pointer switch')
 assert.throws(update,e=>e.status===1)
 assert.equal(active(),old); assert.deepEqual(link(),prior)
+await delay(100) // Let closed legacy HTTP connections drain before reusing the same port.
 const restored=await legacy()
-try {assert.equal(restored.version,'0.2.0')} finally {await restored.close()}
+try {
+  assert.equal(restored.version,'0.2.0')
+  const after=(await client.search({query:'legacy fixture'})).results
+  assert.deepEqual(after, before)
+  const pending=await client.inbox({agent:'archive'})
+  assert.equal(pending.count,1)
+  assert.equal(pending.messages[0].id,before[0].id)
+  assert.equal(pending.messages[0].text,before[0].text)
+  console.log('PASS restored legacy inbox matches pre-upgrade message')
+} finally {await restored.close()}
 renameSync(fail,fail+'.done')
 update(); assert.notEqual(active(),old); assert.equal(version(),'0.4.0'); assert.notDeepEqual(link(),prior)
 console.log('PASS 0.2.0 legacy server, failed activation rollback, silent 0.4.0 switch')

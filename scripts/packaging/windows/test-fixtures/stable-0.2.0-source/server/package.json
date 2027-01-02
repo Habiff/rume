@@ -1,0 +1,49 @@
+{
+  "name": "habiff-rume",
+  "version": "0.2.0",
+  "description": "Rume — local chat for coding agents. One local server, any MCP agent, no Docker.",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "bin": {
+    "habiff-rume": "bin/habiff-rume.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "skill",
+    "README.md",
+    "LICENSE",
+    "LICENSE-FULL",
+    "COMMERCIAL.md"
+  ],
+  "scripts": {
+    "test": "node --test test/server.test.mjs test/bridge.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "keywords": [
+    "ai-agents",
+    "coding-agents",
+    "mcp",
+    "agent-communication",
+    "local-first",
+    "codex",
+    "claude-code",
+    "gemini-cli",
+    "habiff"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Habiff/rume.git",
+    "directory": "packages/rume"
+  },
+  "homepage": "https://habiff.si/rume",
+  "bugs": {
+    "url": "https://github.com/Habiff/rume/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

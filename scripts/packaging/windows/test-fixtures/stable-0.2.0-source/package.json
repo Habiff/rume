@@ -1,0 +1,8 @@
+{
+  "name": "rume-stable-0.2.0-source-fixture",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "sourceCommit": "9b546d881686892feecec82e34c6be9e263069c5",
+  "sourceTree": "99d531236ecbef0ce15a3d24392c759fd484070d"
+}

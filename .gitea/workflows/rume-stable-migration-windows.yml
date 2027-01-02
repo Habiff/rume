@@ -1,0 +1,50 @@
+name: Rume stable Windows migration
+# Separate from the accepted preview workflow so a stable migration push does
+# not duplicate the 26/26 preview/continuity gate.
+on:
+  push:
+    branches: [qa/rume-0.4.1-stable-migration-20270102]
+jobs:
+  migrate:
+    if: ${{ github.repository == 'Habiff/rume' }}
+    runs-on: habiff-windows-native-rume
+    timeout-minutes: 40
+    env:
+      EXPECTED_COMMIT: ${{ github.sha }}
+      RUME_REQUIRE_CLEAN: '1'
+      HABIFF_RUME_NO_UPDATE_CHECK: '1'
+      RUME_STABLE_QA_ROOT: ${{ runner.temp }}\RumeStableMigration-${{ github.run_id }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact checked-out source
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_COMMIT) { throw 'source commit mismatch' }
+          if (-not (git status --porcelain)) { exit 0 }
+          throw 'source is dirty'
+      - name: Verify stable migration contract and cross-version compatibility
+        shell: powershell
+        run: node --test packages/rume/test/stable-020-server.test.mjs packages/rume/test/stable-migration.test.mjs
+      - name: Build versioned stable Windows installer
+        shell: powershell
+        run: node scripts/packaging/build-windows-stable.mjs
+      - name: Upload stable installer
+        uses: actions/upload-artifact@v3
+        with:
+          name: rume-stable-windows-${{ github.sha }}
+          path: dist-installers/stable-windows/
+          if-no-files-found: error
+      - name: Install public 0.2.0, upgrade, reconnect, roll back and uninstall
+        shell: powershell
+        run: node scripts/packaging/windows/stable-migration-smoke.mjs
+      - name: Upload migration evidence
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: rume-stable-migration-evidence-${{ github.sha }}
+          path: ${{ env.RUME_STABLE_QA_ROOT }}\evidence
+          if-no-files-found: warn

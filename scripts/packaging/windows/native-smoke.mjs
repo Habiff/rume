@@ -1,5 +1,5 @@
 import {execFileSync,spawn} from 'node:child_process'
-import {mkdtempSync,readFileSync,writeFileSync,renameSync,mkdirSync,readdirSync} from 'node:fs'
+import {mkdtempSync,readFileSync,writeFileSync,renameSync,mkdirSync,readdirSync,existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -18,6 +18,7 @@ const fixturePath=join(work,'fleet-connector-fixture.mjs')
 const serverUrl=pathToFileURL(join(stage,'app','src','server.mjs')).href
 writeFileSync(fixturePath, `import { startRumeServer } from '${serverUrl}'
 const fetchImpl = async (url, init) => {
+  /* Synthetic QA fixture marker — do not ship */
   const body = JSON.parse(init.body)
   const headers = {'content-type':'application/json'}
   if (body.method === 'notifications/initialized') return new Response(null,{status:202,headers})

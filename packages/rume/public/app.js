@@ -3362,9 +3362,14 @@ function setupPractice() {
       }
       next = room.connected ? 'disconnect' : 'connect'
       toggle.textContent = room.connected ? 'Disconnect' : room.started ? 'Reconnect' : 'Connect helper'
-      status.textContent = room.connected ? 'Connected · simulated replies only' : room.started ? 'Offline · reconnect to pick up queued messages.' : 'Start by connecting the practice helper.'
+      status.textContent = room.connected ? 'Connected · simulated replies only' : room.started ? 'Disconnected · reconnect to pick up queued messages.' : 'Disconnected · connect the helper to start.'
+      const receipts = new Map(room.receipts.map(r => [r.messageId,r]))
+      const queued = room.messages.filter(m => m.reply === null).length
+      status.textContent += ` · ${queued} queued · ${receipts.size} delivered`
       log.replaceChildren()
       for (const m of room.messages) {
+        const receipt = receipts.get(m.id)
+        if (receipt) log.append(el('small', {text:`Delivered · local helper · ${new Date(receipt.receivedAt).toLocaleTimeString()}`}))
         log.append(el('p', {class:'msg-text', text:m.text}), el('p', {text:m.reply ?? 'Queued · not yet picked up'}))
       }
       log.scrollTop = log.scrollHeight

@@ -53,6 +53,7 @@ static class Program {
                 await Click("#practice-open");
                 await Wait("document.querySelector('#practice-log').innerText.includes('Queued')");
                 await Click("#practice-toggle");
+                await Wait("document.querySelector('#practice-log').innerText.includes('Delivered')");
                 await Wait("document.querySelector('#practice-log').innerText.split('Practice helper received: Offline note').length===2");
                 await Click("#practice-close");
                 await Click(".reply-preview");

@@ -1,7 +1,7 @@
 name: Rume private Windows preview
 on:
   push:
-    branches: [native-shell-20270101, qa/rume-astra-preview-20270101, qa/rume-guided-20270102]
+    branches: [native-shell-20270101, qa/rume-astra-preview-20270101, qa/rume-guided-20270102, qa/rume-inbox-20270102]
 jobs:
   preview:
     if: ${{ github.repository == 'Habiff/rume' }}

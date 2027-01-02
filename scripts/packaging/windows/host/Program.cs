@@ -4,6 +4,51 @@ using Microsoft.Web.WebView2.Core;
 
 static class Program {
     static void Emit(object value) { Console.WriteLine(JsonSerializer.Serialize(value)); Console.Out.Flush(); }
+    // Fixed synthetic actions only. Never expose a debug port or accept scripts from disk.
+    static async Task Smoke(WebView2 view, Form form, string qa) {
+        try {
+            if (!form.Visible || form.Opacity != 1 || !File.Exists(Path.Combine(qa,".rume-qa")) ||
+                Environment.GetEnvironmentVariable("HABIFF_RUME_HOME") != Path.Combine(qa,"RumePreview","data") ||
+                !AppContext.BaseDirectory.StartsWith(Path.Combine(qa,"Programs","RumePreview")+"\\",StringComparison.OrdinalIgnoreCase)) throw new IOException();
+            async Task Wait(string expr) {
+                for (int i=0;i<250;i++) {
+                    if (await view.ExecuteScriptAsync(expr) == "true") return;
+                    await Task.Delay(100);
+                }
+                throw new TimeoutException();
+            }
+            async Task Click(string selector) {
+                var find = $"document.querySelector('{selector}')";
+                await Wait($"!!{find}?.getClientRects().length && !{find}.disabled");
+                var json = await view.ExecuteScriptAsync("(()=>{const e="+find+"; e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(document.elementFromPoint(x,y))?[x,y]:null})()");
+                var xy = JsonSerializer.Deserialize<double[]>(json) ?? throw new IOException();
+                foreach (var type in new[]{"mousePressed","mouseReleased"})
+                    await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",JsonSerializer.Serialize(new {type,x=xy[0],y=xy[1],button="left",clickCount=1}));
+            }
+            async Task Send(string field,string button,string text) {
+                await Click(field);
+                await Wait($"document.activeElement===document.querySelector('{field}')");
+                await view.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.insertText",JsonSerializer.Serialize(new {text}));
+                await Wait($"document.querySelector('{field}').value==='{text}'");
+                await Click(button);
+                await Wait($"[...document.querySelectorAll('.msg-text')].some(e=>e.getClientRects().length && e.innerText==='{text}')");
+            }
+            await Wait("document.body.innerText.includes('legacy fixture')");
+            await Task.Delay(900);
+            if (await view.ExecuteScriptAsync("!!document.querySelector('#tour-skip')?.getClientRects().length") == "true") await Click("#tour-skip");
+            var phase = File.ReadAllText(Path.Combine(qa,"phase"));
+            if (phase == "send") {
+                await Send("#composer-input","#composer-send","@helper private test");
+                await Wait("document.body.innerText.includes('Queued')");
+            } else if (phase == "reply") {
+                await Wait("document.body.innerText.includes('Synthetic pickup') && document.body.innerText.includes('Delivered to assistant')");
+                await Click(".reply-preview");
+                await Send("#reply-input","#reply-send","Owner followup");
+            } else throw new IOException();
+            File.WriteAllText(Path.Combine(qa,phase+".ok"),"visible");
+        } catch(Exception e) { File.WriteAllText(Path.Combine(qa,"ui-error"),e.GetType().Name); }
+        finally { form.Close(); }
+    }
     [STAThread] static void Main() {
         ApplicationConfiguration.Initialize();
         using var form = new Form { Text = "Rume", Width = 1100, Height = 760, StartPosition = FormStartPosition.CenterScreen, Opacity = 0, ShowInTaskbar = false };
@@ -47,7 +92,13 @@ static class Program {
                                 await Task.Delay(50);
                             }
                             break;
-                        case "show": form.ShowInTaskbar = true; form.Opacity = 1; form.Show(); form.Activate(); break;
+                        case "show": form.ShowInTaskbar = true; form.Opacity = 1; form.Show(); form.Activate();
+                            if (Environment.GetEnvironmentVariable("HABIFF_RUME_QA") is string qa) {
+                                Emit(new { id, result = true });
+                                await Smoke(view,form,qa);
+                                return;
+                            }
+                            break;
                         case "hide": form.Hide(); break;
                         case "close": Emit(new { id, result = true }); return;
                         default: throw new InvalidOperationException();

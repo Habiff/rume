@@ -1,50 +1,72 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, mkdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import {execFileSync,spawn} from 'node:child_process'
+import {mkdtempSync,readFileSync,writeFileSync,renameSync,mkdirSync,readdirSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {setTimeout as delay} from 'node:timers/promises'
+import {once} from 'node:events'
 import assert from 'node:assert/strict'
-import { DIST } from '../common.mjs'
-const work = mkdtempSync(join(tmpdir(), 'Rume private '))
-const home = join(work,'profile')
-const env = { ...process.env, HABIFF_RUME_HOME:home }
-for (const key of ['HABIFF_RUME_WEBVIEW_HOST','HABIFF_RUME_WEBVIEW_ADAPTER','HABIFF_RUME_NODE']) assert.ok(!env[key])
-const install = name => {
-  const cwd = join(work,name)
-  mkdirSync(cwd)
-  execFileSync(join(DIST,'private-preview','Rume-Preview-Setup.exe'),['--test-install'],{env,cwd,timeout:120000})
-  return readFileSync(join(cwd,'installed','current.txt'),'utf8')
-}
-const first = install('first')
-async function start(dir) {
-  const load = name => import(pathToFileURL(join(dir,'app','src',name+'.mjs')).href)
-  const {launchDesktop} = await load('desktop-launch')
-  const {shell,kind,state,adapterPath} = await launchDesktop({home,env,host:'127.0.0.1',port:46178})
-  try {
-    assert.equal(kind,'webview2')
-    assert.match(adapterPath,/^bundled-webview2:/)
-    assert.ok(state.window.open && state.service.startedHere)
-    const {RumeClient} = await load('client')
-    const cfg = JSON.parse(readFileSync(join(home,'config.json'),'utf8'))
-    const client = new RumeClient(cfg)
-    const agent = (path,body) => client.request('POST',path,{body,auth:'agent'})
-    await agent('/api/agents/register',{name:'helper'})
-    if (dir === first && !message) {
-      const sent = await client.request('POST','/api/messages',{auth:'owner',body:{text:'@helper private test',channel:'general'}})
-      message = sent.message.id
-      assert.ok(message)
-    } else {
-      const inbox = await client.inbox({agent:'helper'})
-      assert.equal(inbox.count,dir === first ? 0 : 1)
-      if (dir !== first) {
-        assert.equal(inbox.messages[0].id,message)
-        await agent('/api/messages',{text:'Test received',from:'helper',replyTo:message})
-      }
+import {DIST} from '../common.mjs'
+import {installPlan} from '../../../packages/rume/src/update.mjs'
+const work=mkdtempSync(join(tmpdir(),'RumeQA-'))
+const root=join(work,'Programs','RumePreview'), home=join(work,'RumePreview','data')
+const trap=join(work,'not-preview')
+mkdirSync(trap); writeFileSync(join(trap,'sentinel'),'untouched')
+writeFileSync(join(work,'.rume-qa'),'synthetic')
+const opts={cwd:work,env:{...process.env,HABIFF_RUME_HOME:trap,RUME_REQUIRE_FIXTURE:'1'},timeout:120000}
+const active=()=>readFileSync(join(root,'current.txt'),'utf8')
+const version=()=>JSON.parse(readFileSync(join(active(),'app','package.json'))).version
+const load=name=>import(pathToFileURL(join(active(),'app','src',name+'.mjs')).href)
+const link=()=>readFileSync(join(root,'Rume Preview.lnk'))
+execFileSync(join(DIST,'legacy-setup','LegacyFixture.exe'),['--test-install'],opts)
+const old=active(), prior=link()
+assert.equal(version(),'0.2.0')
+const {startRumeServer}=await load('server')
+const {ensureConfig}=await load('config')
+const server=await startRumeServer({home,host:'127.0.0.1',port:0,env:{},ownerToken:crypto.randomUUID(),agentKey:crypto.randomUUID()})
+await server.close()
+const cfg=ensureConfig({home,host:'127.0.0.1',port:server.port,env:{}})
+const legacy=()=>startRumeServer({...cfg,version:undefined,home,env:{}})
+const {RumeClient:Legacy}=await load('client')
+const client=new Legacy(cfg)
+const post=(c,path,body)=>c.request('POST',path,{body,auth:'agent'})
+const seed=await legacy()
+try {
+  assert.equal(seed.version,'0.2.0')
+  await post(client,'/api/agents/register',{name:'helper'})
+  await post(client,'/api/messages',{from:'helper',text:'legacy fixture',channel:'general'})
+} finally {await seed.close()}
+const [step]=installPlan({kind:'native',platform:'win32',source:join(DIST,'private-preview','Rume-Preview-Setup.exe')})
+const update=()=>execFileSync(step.command,step.args,opts)
+const fail=join(work,'fail-activation'); writeFileSync(fail,'after pointer switch')
+assert.throws(update,e=>e.status===1)
+assert.equal(active(),old); assert.deepEqual(link(),prior)
+const restored=await legacy()
+try {assert.equal(restored.version,'0.2.0')} finally {await restored.close()}
+renameSync(fail,fail+'.done')
+update(); assert.notEqual(active(),old); assert.equal(version(),'0.4.0'); assert.notDeepEqual(link(),prior)
+console.log('PASS 0.2.0 legacy server, failed activation rollback, silent 0.4.0 switch')
+const {RumeClient}=await load('client')
+const agent=new RumeClient(cfg)
+for(const phase of ['send','reply']) {
+  writeFileSync(join(work,'phase'),phase)
+  const child=spawn(join(active(),'Rume.exe'),['--test-room'],{...opts,stdio:'ignore'})
+  const done=once(child,'exit')
+  if(phase==='reply') {
+    let ready=false
+    for(let i=0;i<120;i++) {
+      try {await agent.request('GET','/api/health',{auth:'none'});ready=true;break} catch(e){if(e.code!=='network') throw e}
+      await delay(200)
     }
-  } finally { await shell.stop() }
+    assert.ok(ready)
+    const inbox=await agent.inbox({agent:'helper'})
+    assert.equal(inbox?.count,1);assert.equal(inbox.messages[0].text,'@helper private test')
+    await post(agent,'/api/messages',{text:'Synthetic pickup',from:'helper',replyTo:inbox.messages[0].id})
+    assert.equal((await agent.inbox({agent:'helper'})).count,0)
+  }
+  assert.equal((await done)[0],0)
+  assert.equal(readFileSync(join(work,phase+'.ok'),'utf8'),'visible')
+  assert.deepEqual(readdirSync(trap),['sentinel']);assert.equal(readFileSync(join(trap,'sentinel'),'utf8'),'untouched')
+  console.log('PASS installed WebView2',phase,'isolated home')
 }
-let message
-await start(first)
-await start(install('second'))
-await start(first)
-console.log('PASS: installed WebView2 composer, restart, pickup, reply, same-build switchback without redelivery')
+console.log('Synthetic polling fixture only; no automatic wake or live harness claim')

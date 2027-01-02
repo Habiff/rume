@@ -34,6 +34,9 @@ export function compareVersions(a, b) {
 export function detectInstall({ binPath, env = process.env, platform = process.platform, exists = existsSync } = {}) {
   const p = resolve(String(binPath || ''))
   const launcher = env.HABIFF_RUME_LAUNCHER || ''
+  if (platform === 'win32' && /[\\/]Programs[\\/]RumePreview[\\/]/i.test(p)) {
+    return { kind: 'native', platform, channel: 'preview' }
+  }
   const native =
     (launcher && exists(launcher)) ||
     /[\\/]Programs[\\/]Rume[\\/]/i.test(p) ||
@@ -498,6 +501,11 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
   const run = deps.run || defaultRun
   const fetchImpl = deps.fetchImpl || fetch
   const install = detectInstall({ binPath, env, platform, exists: deps.exists || existsSync })
+  if (install.channel === 'preview') {
+    if (!from || check || !/(?:^|[\\/])Rume-Preview-Setup\.exe$/i.test(from)) {
+      throw new Error('Private preview requires a local Rume-Preview-Setup.exe and checksum, not the public release feed.')
+    }
+  }
   let kind = install.kind
   const originalKind = kind
   let source = from || ''
@@ -548,7 +556,13 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
 
   const npmPrefix = deps.npmPrefix || env.HABIFF_RUME_NPM_PREFIX || ''
   const plan = installPlan({ kind, platform, source, root: install.root, packageManager, npmPrefix })
-  const targetBinPath = kind === 'npm' && npmPrefix ? npmLauncherPath({ prefix: npmPrefix, platform }) : binPath
+  const preview = install.channel === 'preview'
+  const oldDir = resolve(dirname(binPath || '.'), '..', '..')
+  const channelRoot = dirname(oldDir)
+  const active = () => readFileSync(join(channelRoot, 'current.txt'),'utf8').trim()
+  if (preview && active() !== oldDir) throw new Error('Inactive preview cannot update the current installation.')
+  let activated
+  let targetBinPath = kind === 'npm' && npmPrefix ? npmLauncherPath({ prefix: npmPrefix, platform }) : binPath
   const targetEnv = npmPrefix ? { ...env, HABIFF_RUME_NPM_PREFIX: npmPrefix } : env
   let previous = ''
   if (kind === 'source') {
@@ -606,6 +620,16 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
       extra,
     ].filter(Boolean).join(' ')
 
+    if (preview) {
+      try {
+        if (activated && run(source, ['--restore-preview', activated, oldDir]).code !== 0) throw new Error('Could not switch back')
+        if (active() !== oldDir) throw new Error('Unexpected preview pointer')
+        await deps.start({binPath,env})
+        return {ok:false,updated:false,rolledBack:true,reason:why,backup:backup.dir,postFailure:postFailure.dir}
+      } catch (error) {
+        return {ok:false,updated:false,rolledBack:false,reason:`${why}; ${error.message}`,recovery:recovery()}
+      }
+    }
     if (kind === 'native') {
       restore()
       const manual = `Automatic native rollback is unavailable because the previous installer is not tracked. Reinstall the previous Rume package manually, then run "habiff-rume start". ${recovery()}`
@@ -683,11 +707,19 @@ export async function runUpdate({ home, dataFile, current, binPath, from, check 
     if (r.code !== 0) return rollback(`${step.command} exited ${r.code}${r.error ? `: ${r.error}` : ''}`)
   }
   try {
+    if (preview) {
+      const next = active()
+      if (next === oldDir || dirname(next) !== channelRoot || !/^[a-f0-9]{32}$/.test(basename(next))) throw new Error('Invalid preview activation')
+      activated = next
+      targetBinPath = join(next,'app','bin','habiff-rume.mjs')
+    }
     await deps.start({ binPath: targetBinPath, env: targetEnv })
   } catch (error) {
     return rollback(`restart failed: ${error?.message || error}`)
   }
-  const doctorCode = await deps.doctor({ binPath: targetBinPath, env: targetEnv })
+  let doctorCode
+  try { doctorCode = await deps.doctor({ binPath: targetBinPath, env: targetEnv }) }
+  catch (error) { return rollback(`doctor failed: ${error.message}`) }
   if (doctorCode !== 0) return rollback('doctor reported a failure')
   return { ok: true, updated: true, from: current, to: target || source, kind, fromKind: originalKind, targetLauncher, targetVersion, backup: backup.dir }
 }

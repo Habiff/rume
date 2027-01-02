@@ -1,7 +1,7 @@
 name: Rume private Windows preview
 on:
   push:
-    branches: [native-shell-20270101]
+    branches: [native-shell-20270101, qa/rume-astra-preview-20270101]
 jobs:
   preview:
     if: ${{ github.repository == 'Habiff/rume' }}
@@ -22,10 +22,18 @@ jobs:
           name: rume-windows-${{ github.sha }}
           path: dist-installers/private-preview/
           if-no-files-found: error
+      - uses: actions/checkout@v4
+        with:
+          ref: b67fecac030e5874ca00e9ad93ab73ac4976493a
+          path: dist-installers/old-source
+          persist-credentials: false
+      - name: Build pinned legacy fixture
+        shell: powershell
+        run: node scripts/packaging/windows/legacy-fixture.mjs
       - name: Installed native launch and restart
         shell: powershell
         run: node scripts/packaging/windows/native-smoke.mjs
       - name: ACK restart and delivery
         if: always()
         shell: powershell
-        run: node --test packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs
+        run: node --test packages/rume/test/windows-preview.test.mjs packages/rume/test/harness-event-wake-process-restart.test.mjs packages/rume/test/connection-loopback.test.mjs packages/rume/test/consumer-delivery-proof.test.mjs packages/rume/test/desktop-shell.test.mjs
